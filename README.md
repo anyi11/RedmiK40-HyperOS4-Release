@@ -71,4 +71,4 @@
 
 支持 ReSukiSU / KernelSU / APatch / Magisk：
 1. **`HyperOS4_MEMC_AllInOne_v2.1.zip`**：修复 Android 17 下自动写入白名单问题，为 **抖音、TikTok、快手、小红书、Twitch、网盘、浏览器** 等 **61 个主流视频 App** 解锁视频工具箱动态画面补偿，并支持模块页「操作」一键切换 **OMX 硬件补帧（`rank=0`）** / **C2 动图兼容（`rank=512`）**。
-2. **`K40_HyperOS4_PerfOpt_v1.3.zip`**：可选进阶内核参数模块，开机自动启用 UFS 3.1 `deadline`（256K/512K 预读）、ZRAM `page-cluster=0` / `swappiness=60` 及 SM8250 WALT/schedutil 突发响应（待机功耗保持原厂）。
+2. **`K40_HyperOS4_PerfOpt_v1.3.zip`（强烈推荐）**：**彻底根治 K40 原厂 `displayfeature.default.so` 开机竞态导致的息屏唤醒黑屏死锁** + 停用小米 17 残留 `loc_sys_service` 消除每秒 `ILocAidlGnss` 刷屏 + SM8250 120Hz 深度流畅度调优（持久化解除 `cpu6`/`cpu7` 核控孤立、`schedutil`/WALT/`cpuctl`/L3-DDR/GPU/UFS/ZRAM 调优、ART 启动缓存、静音高频 Debug 日志，待机仍由硬件 `cpuidle` 断电）。
