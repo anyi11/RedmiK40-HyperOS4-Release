@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Redmi K40 (alioth) HyperOS 4 (OS4.0.8.0 Build 6) 自动命令行刷机工具
+# Redmi K40 (alioth) HyperOS 4 (OS4.0.8.0 Build 7) 自动命令行刷机工具
 # 仓库: https://github.com/anyi11/RedmiK40-HyperOS4-Release
 # 支持: macOS / Linux (Bash 3.2+)
 # 开源纯文本脚本，无混淆二进制，全程 SHA256 校验与防变砖保护
@@ -9,8 +9,8 @@
 set -u
 
 REPO="anyi11/RedmiK40-HyperOS4-Release"
-FALLBACK_TAG="OS4.0.8.0-Build6"
-FALLBACK_ZIP="RedmiK40_HyperOS4_OS4.0.8.0_Build6_FastbootD.zip"
+FALLBACK_TAG="OS4.0.8.0-Build7"
+FALLBACK_ZIP="RedmiK40_HyperOS4_OS4.0.8.0_Build7_FastbootD.zip"
 FALLBACK_APK="BakaSU_v4.2.0-rc3.APK"
 FALLBACK_APK_SHA="c0691ae20e32fc8e33b0f00fd3258d3e77cb4e8260bf2678dad54a26d564de24"
 
@@ -93,7 +93,7 @@ download_file() {
   fi
 }
 
-# 查询最新 Release Tag（API 受限时自动回退到 Build 6）
+# 查询最新 Release Tag（API 受限时自动回退到 Build 7）
 fetch_latest_tag() {
   local tag=""
   if command -v curl >/dev/null 2>&1; then
@@ -537,7 +537,7 @@ flash_full_rom() {
 
   echo ""
   ok "============================================================"
-  ok "  刷入全部完成！手机正在重启进入澎湃 OS 4.0.8.0 (Build 6)"
+  ok "  刷入全部完成！手机正在重启进入澎湃 OS 4 (${RELEASE_TAG})"
   ok "  首次开机约需 1~3 分钟，请耐心等待。"
   ok "  开机后如需 Root，可在主菜单选 [5] 一键安装 BakaSU APK。"
   ok "============================================================"
@@ -796,7 +796,7 @@ fi
 while true; do
   echo ""
   printf "%s======================================================================%s\n" "$C_BLU" "$C_RST"
-  printf "  %sRedmi K40 (alioth) 澎湃 OS 4 (OS4.0.8.0 Build 6) 自动命令行刷机工具%s\n" "$C_CYN" "$C_RST"
+  printf "  %sRedmi K40 (alioth) 澎湃 OS 4 (OS4.0.8.0 Build 7) 自动命令行刷机工具%s\n" "$C_CYN" "$C_RST"
   echo "  内核: BakaSU v4.2.0-rc3 + SuSFS v2.2.0 | 免模块满血 | 自动防变砖校验"
   echo "  工作目录: $WORK_DIR"
   echo "  下载源  : ${MIRROR_PREFIX:-GitHub 官方直连}"
