@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Redmi K40 (alioth) HyperOS 4 (OS4.0.8.0 Build 5) 自动命令行刷机工具 (Windows)
+# Redmi K40 (alioth) HyperOS 4 (OS4.0.8.0 Build 6) 自动命令行刷机工具 (Windows)
 # 仓库: https://github.com/anyi11/RedmiK40-HyperOS4-Release
 # 支持: Windows 10 / 11 (PowerShell 5.1 & PowerShell 7+)
 # 开源纯文本脚本，无混淆二进制，全程 SHA256 校验与防变砖保护
@@ -17,7 +17,7 @@ try {
 } catch {}
 
 $script:Repo           = "anyi11/RedmiK40-HyperOS4-Release"
-$script:FallbackTag    = "OS4.0.8.0-Build5"
+$script:FallbackTag    = "OS4.0.8.0-Build6"
 $script:FallbackApk    = "BakaSU_v4.2.0-rc3.APK"
 $script:FallbackApkSha = "c0691ae20e32fc8e33b0f00fd3258d3e77cb4e8260bf2678dad54a26d564de24"
 $script:ReleaseTag     = $script:FallbackTag
@@ -536,7 +536,7 @@ function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
 
     Write-Host ""
     Write-Ok "============================================================"
-    Write-Ok "  刷入全部完成！手机正在重启进入澎湃 OS 4.0.8.0 (Build 5)"
+    Write-Ok "  刷入全部完成！手机正在重启进入澎湃 OS 4.0.8.0 (Build 6)"
     Write-Ok "  首次开机约需 1~3 分钟，请耐心等待。"
     Write-Ok "  开机后如需 Root，可在主菜单选 [5] 一键安装 BakaSU APK。"
     Write-Ok "============================================================"
@@ -751,7 +751,7 @@ function Action-MirrorConfig {
 while ($true) {
     Write-Host ""
     Write-Host "======================================================================" -ForegroundColor Blue
-    Write-Host "  Redmi K40 (alioth) 澎湃 OS 4 (OS4.0.8.0 Build 5) 自动命令行刷机工具" -ForegroundColor Cyan
+    Write-Host "  Redmi K40 (alioth) 澎湃 OS 4 (OS4.0.8.0 Build 6) 自动命令行刷机工具" -ForegroundColor Cyan
     Write-Host "  内核: BakaSU v4.2.0-rc3 + SuSFS v2.2.0 | 免模块满血 | 自动防变砖校验"
     Write-Host "  工作目录: $($script:WorkDir)"
     $srcTxt = if ($script:MirrorPrefix) { $script:MirrorPrefix } else { "GitHub 官方直连" }
