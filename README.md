@@ -2,7 +2,36 @@
 
 基于小米 17 官方正式版 **HyperOS `OS4.0.8.0.XPCCNXM`（Android 17 / SDK 37）** 为 **Redmi K40（代号 `alioth`，骁龙 870）** 完整重制，原生内置全硬件、端侧 AI、小米 17 特性、高通 OMX VPP 硬件动态画面补偿（MEMC）、**BakaSU `v4.2.0-rc3 (35337/uapi:7)` + SuSFS `v2.2.0` 4.19.325 内核**，**并在 Build 5 实现黑屏死锁根治与 SM8250 120Hz 极致流畅度调优全面原生化——无需 Root、无需任何模块即可满血运行！**
 
-> **下载请直接前往本仓库右侧 [Releases](../../releases) 页面获取最新 Build 5！**
+> **下载请直接前往本仓库右侧 [Releases](../../releases) 页面获取最新 Build 5，或直接复制下方一行命令启动全自动交互式命令行刷机工具！**
+
+---
+
+## 一行命令全自动刷机（推荐，选择数字即可自动完成）
+
+内置 **开源纯文本跨平台命令行刷机工具**（[k40_flasher.ps1](./k40_flasher.ps1) / [k40_flasher.bat](./k40_flasher.bat) / [k40_flasher.sh](./k40_flasher.sh)），支持**自动下载官方 `platform-tools`、自动拉取分卷（支持断点续传与自定义加速源）、自动合并解压、双阶段 SHA256 校验、自动识别 `alioth` 机型 / BL 锁 / A/B 槽位、自动进 FastbootD 刷入**，彻底免去手动找工具与拼分卷的麻烦：
+
+- **Windows（在 PowerShell 中直接粘贴回车，支持 Win10 / Win11）**：
+  ```powershell
+  irm https://raw.githubusercontent.com/anyi11/RedmiK40-HyperOS4-Release/main/k40_flasher.ps1 | iex
+  ```
+  > 也可直接下载本仓库的 [k40_flasher.bat](./k40_flasher.bat) 双击运行（自动拉取并启动脚本）。
+
+- **macOS / Linux（终端直接粘贴回车）**：
+  ```bash
+  bash <(curl -fsSL https://raw.githubusercontent.com/anyi11/RedmiK40-HyperOS4-Release/main/k40_flasher.sh)
+  ```
+
+### 自动命令行工具内置菜单
+| 选项 | 功能说明 |
+| :---: | :--- |
+| **`[1]`** | **全自动下载 + 校验 + 全新刷入（双清）**：首次从澎湃 1 / MIUI / 类原生刷入推荐 |
+| **`[2]`** | **全自动下载 + 校验 + 保留数据升级**：仅限同系 HyperOS 4 移植版无损覆盖升级 |
+| **`[3]`** | **本地刷机包 / 分卷刷入**：拖入已下载目录，自动合并 `.001~.003`、校验、解压并刷机 |
+| **`[4]`** | **仅刷入 `boot.img` 内核**：保留全部系统与数据，单独更新 BakaSU `v4.2.0-rc3` 内核 |
+| **`[5]`** | **一键安装 `BakaSU_v4.2.0-rc3.APK`**：开机后通过 ADB 自动下载校验并安装管理器 |
+| **`[6]`** | **设备连接检测与刷前体检**：自动检查 ADB / Fastboot / 机型 `alioth` / BL 解锁 / 槽位 / 电量 |
+| **`[7]`** | **快捷重启工具**：一键重启到 Fastboot / FastbootD / Recovery / 系统 |
+| **`[8]`** | **切换 GitHub 下载源**：支持 GitHub 直连或自定义镜像加速前缀 |
 
 ---
 
@@ -35,11 +64,11 @@
 
 1. **仅限 Redmi K40（代号 `alioth`）**，必须**已解锁 Bootloader（BL）**。
 2. **底包要求**：建议在官方 **澎湃 OS 1（`V816.0.6.0.TKHCNXM`）** 或同系澎湃移植版上刷入（本包保留原机 `vendor` / `odm` / 基带，不破坏串号与指纹校准）。
-3. 请提前备份个人重要数据，并准备最新版 Google 官方 `platform-tools`（需支持 FastbootD）。
+3. 请提前备份个人重要数据；若手动刷机，需准备最新版 Google 官方 `platform-tools`（使用上方自动命令行工具会自动下载）。
 
 ---
 
-## 下载与解压（分卷合并说明）
+## 手动下载与解压（可选，若不使用自动命令行工具）
 
 由于 GitHub Release 单文件限制 2 GB，完整线刷包分为 3 个分卷：
 - `RedmiK40_HyperOS4_OS4.0.8.0_Build5_FastbootD.zip.001`
@@ -57,21 +86,13 @@
   unzip RedmiK40_HyperOS4_OS4.0.8.0_Build5_FastbootD.zip
   ```
 
----
-
-## 一键刷入步骤
-
-- **Windows**：
-  1. 解压后（若未全局配置 `fastboot`，请将 `platform-tools` 文件夹放到解压根目录内），手机关机按住 **音量下 + 电源键** 进入 `FASTBOOT` 界面连接电脑。
-  2. **首次刷入（推荐）**：双击 `flash_windows_wipe_data.bat`（自动校验全部 9 个镜像 SHA256，输入 `YES` 回车）。
-  3. **从 Build 3 / Build 4 / 同系 HyperOS 4 无损升级（保留数据）**：双击 `flash_windows_keep_data.bat`，输入 `YES` 回车。
+### 手动刷入步骤
+- **Windows**：解压后进入目录，手机进 `FASTBOOT` 连接电脑，首次刷入双击 `flash_windows_wipe_data.bat`，同系 HyperOS 4 无损升级双击 `flash_windows_keep_data.bat`。
 - **macOS / Linux**：
   ```bash
   cd RedmiK40_HyperOS4_OS4.0.8.0_FastbootD
   chmod +x flash_mac_linux.sh && ./flash_mac_linux.sh
   ```
-
-脚本自动校验 `product=alioth`、自动识别 A/B 槽位、最长 30 秒轮询等待 FastbootD、整理 `super` 动态分区并补建 `mi_ext`（完整保留原厂 `vendor` / `odm`），刷完后自动重启（首次开机约 1~3 分钟）。
 
 ---
 
