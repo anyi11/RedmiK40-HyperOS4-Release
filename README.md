@@ -71,4 +71,4 @@
 
 支持 ReSukiSU / KernelSU / APatch / Magisk：
 1. **`HyperOS4_MEMC_AllInOne_v2.1.zip`**：修复 Android 17 下自动写入白名单问题，为 **抖音、TikTok、快手、小红书、Twitch、网盘、浏览器** 等 **61 个主流视频 App** 解锁视频工具箱动态画面补偿，并支持模块页「操作」一键切换 **OMX 硬件补帧（`rank=0`）** / **C2 动图兼容（`rank=512`）**。
-2. **`K40_HyperOS4_PerfOpt_v1.2.zip`**：可选进阶内核参数模块，开机自动启用 UFS 3.1 `deadline`（256K/512K 预读）、ZRAM `page-cluster=0` / `swappiness=60` 及 SM8250 WALT/schedutil 突发响应（待机功耗保持原厂）。
+2. **`K40_HyperOS4_PerfOpt_v1.3.zip`**：可选进阶内核参数模块，开机自动启用 UFS 3.1 `deadline`（256K/512K 预读）、ZRAM `page-cluster=0` / `swappiness=60` 及 SM8250 WALT/schedutil 突发响应（待机功耗保持原厂）。
