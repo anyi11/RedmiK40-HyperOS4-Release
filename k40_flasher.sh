@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Redmi K40 (alioth) HyperOS 4 (OS4.0.8.0 Build 7) 自动命令行刷机工具
+# Redmi K40 (alioth) HyperOS 4 (OS4.0.8.0 Build 8) 自动命令行刷机工具
 # 仓库: https://github.com/anyi11/RedmiK40-HyperOS4-Release
 # 支持: macOS / Linux (Bash 3.2+)
 # 开源纯文本脚本，无混淆二进制，全程 SHA256 校验与防变砖保护
@@ -9,10 +9,12 @@
 set -u
 
 REPO="anyi11/RedmiK40-HyperOS4-Release"
-FALLBACK_TAG="OS4.0.8.0-Build7"
-FALLBACK_ZIP="RedmiK40_HyperOS4_OS4.0.8.0_Build7_FastbootD.zip"
+FALLBACK_TAG="OS4.0.8.0-Build8"
+FALLBACK_ZIP="RedmiK40_HyperOS4_OS4.0.8.0_Build8_FastbootD.zip"
 FALLBACK_APK="BakaSU_v4.2.0-rc3.APK"
 FALLBACK_APK_SHA="c0691ae20e32fc8e33b0f00fd3258d3e77cb4e8260bf2678dad54a26d564de24"
+TC_APK="TelemetryCleaner-v1.7.apk"
+TC_APK_SHA="04eefc57c6c13f1d6bcbe93d3d0b7ab0131dab7cdede052682cdc02448e3c287"
 
 # 运行目录处理（兼容 bash <(curl ...) 无实体脚本路径场景）
 if [ -w "$PWD" ]; then
@@ -93,7 +95,7 @@ download_file() {
   fi
 }
 
-# 查询最新 Release Tag（API 受限时自动回退到 Build 7）
+# 查询最新 Release Tag（API 受限时自动回退到 Build 8）
 fetch_latest_tag() {
   local tag=""
   if command -v curl >/dev/null 2>&1; then
@@ -540,6 +542,7 @@ flash_full_rom() {
   ok "  刷入全部完成！手机正在重启进入澎湃 OS 4 (${RELEASE_TAG})"
   ok "  首次开机约需 1~3 分钟，请耐心等待。"
   ok "  开机后如需 Root，可在主菜单选 [5] 一键安装 BakaSU APK。"
+  ok "  开机后如需原生 AOSP 安装器 + 深度关闭广告 + 负一屏极速编译，可选 [9]。"
   ok "============================================================"
 }
 
@@ -786,6 +789,157 @@ action_mirror_config() {
   esac
 }
 
+# 选项 [9]: 开机后免 Root 一键配置（原生 AOSP 安装器 + 深度关闭广告 + 负一屏极速编译 + 可选 TelemetryCleaner）
+action_post_flash_tweak() {
+  ensure_platform_tools || return 1
+  local st mode
+  st="$(detect_device_state || true)"
+  mode="${st%%:*}"
+  if [ "$mode" != "adb" ]; then
+    err "请先正常开机进入系统，打开【开发者选项 → USB 调试】并点击允许电脑授权后再执行！"
+    return 1
+  fi
+
+  echo ""
+  echo "================ 开机后一键配置（免 Root · 可逆） ================"
+  echo "  [1] 一键全部配置（推荐：原生 AOSP 安装器 + 14项去广告开关 + 负一屏/桌面极速编译）"
+  echo "  [2] 仅切换为原生 AOSP 安装程序（替代小米安装器，无弹窗无广告）"
+  echo "  [3] 恢复小米默认安装程序（100% 无损回退）"
+  echo "  [4] 仅执行深度去广告开关 + 清理残余更新包 + 负一屏/桌面极速 AOT 编译"
+  echo "  [5] 安装 TelemetryCleaner v1.7 APK（开源小米/运营商遥测可视化清理工具，可选）"
+  echo "  [0] 返回"
+  read -r -p "请选择 [0-5]: " sub </dev/tty
+
+  _do_aosp_on() {
+    info "正在启用原生 AOSP 安装程序 (com.android.packageinstaller)..."
+    "$ADB_BIN" shell '
+USERS=$(pm list users 2>/dev/null | sed -n "s/.*UserInfo{\([0-9]*\):.*/\1/p")
+[ -z "$USERS" ] && USERS="0"
+for u in $USERS; do
+  pm install-existing --user "$u" com.android.packageinstaller >/dev/null 2>&1 || true
+  pm enable --user "$u" com.android.packageinstaller >/dev/null 2>&1 || true
+  for comp in \
+    com.miui.packageinstaller/com.miui.packageInstaller.InstallStart \
+    com.miui.packageinstaller/com.android.packageinstaller.UninstallStart \
+    com.miui.packageinstaller/com.android.packageinstaller.aosp.UnarchiveActivity \
+    com.miui.packageinstaller/com.android.packageinstaller.aosp.UnarchiveErrorActivity \
+    com.miui.packageinstaller/com.android.packageinstaller.aosp.DeveloperVerificationInstallStart; do
+    pm disable --user "$u" "$comp" >/dev/null 2>&1 \
+      || pm disable-user --user "$u" "$comp" >/dev/null 2>&1 \
+      || su -c "pm disable --user $u \"$comp\"" >/dev/null 2>&1 \
+      || true
+  done
+done
+cmd package query-activities --brief -a android.intent.action.INSTALL_PACKAGE -c android.intent.category.DEFAULT -d "content://test/test.apk" 2>/dev/null | grep -E "packageinstaller|activities found" || true
+'
+    ok "已切换为原生 AOSP 安装程序！（随时可选 [3] 无损恢复小米安装器）"
+  }
+
+  _do_aosp_off() {
+    info "正在恢复小米默认安装程序 (com.miui.packageinstaller)..."
+    "$ADB_BIN" shell '
+USERS=$(pm list users 2>/dev/null | sed -n "s/.*UserInfo{\([0-9]*\):.*/\1/p")
+[ -z "$USERS" ] && USERS="0"
+for u in $USERS; do
+  for comp in \
+    com.miui.packageinstaller/com.miui.packageInstaller.InstallStart \
+    com.miui.packageinstaller/com.android.packageinstaller.UninstallStart \
+    com.miui.packageinstaller/com.android.packageinstaller.aosp.UnarchiveActivity \
+    com.miui.packageinstaller/com.android.packageinstaller.aosp.UnarchiveErrorActivity \
+    com.miui.packageinstaller/com.android.packageinstaller.aosp.DeveloperVerificationInstallStart; do
+    pm enable --user "$u" "$comp" >/dev/null 2>&1 \
+      || su -c "pm enable --user $u \"$comp\"" >/dev/null 2>&1 \
+      || true
+  done
+done
+cmd package query-activities --brief -a android.intent.action.INSTALL_PACKAGE -c android.intent.category.DEFAULT -d "content://test/test.apk" 2>/dev/null | grep -E "packageinstaller|activities found" || true
+'
+    ok "已恢复小米默认安装程序！"
+  }
+
+  _do_noads_aot() {
+    info "正在应用 14 项系统去广告开关 + 清理残余更新包 + 负一屏/桌面极速 AOT 编译..."
+    "$ADB_BIN" shell '
+USERS=$(pm list users 2>/dev/null | sed -n "s/.*UserInfo{\([0-9]*\):.*/\1/p")
+[ -z "$USERS" ] && USERS="0"
+for pkg in \
+  com.miui.systemAdSolution \
+  com.miui.hybrid \
+  com.miui.analytics \
+  com.miui.bugreport \
+  com.miui.misightservice \
+  com.mobiletools.systemhelper \
+  com.xiaomi.registration \
+  com.miui.dmregservice; do
+  for u in $USERS; do
+    if pm list packages --user "$u" 2>/dev/null | grep -q "^package:${pkg}$"; then
+      pm uninstall --user "$u" "$pkg" >/dev/null 2>&1 || pm disable-user --user "$u" "$pkg" >/dev/null 2>&1 || true
+      echo "  [清理] $pkg (User $u)"
+    fi
+  done
+  pm uninstall "$pkg" >/dev/null 2>&1 || true
+done
+settings put global personalized_ad_enabled 0
+settings put global passport_ad_status OFF
+settings put global upload_apk_enable 0
+settings delete global ad_aaid >/dev/null 2>&1 || true
+settings put global network_recommendations_enabled 0
+settings put system predownload_cloud_enable 0
+settings put system predownload_v2_enabled 0
+settings put system msa_switch 0
+settings put secure msa_support_new_mode 0
+settings put secure msa_splash_packageInfo "[]"
+settings put secure upload_log_pref 0
+settings put secure upload_debug_log_pref 0
+settings put secure user_experience_program 0
+settings put secure miui_miprotect_risk_app_download_warn 0
+rm -rf /sdcard/Android/data/com.miui.systemAdSolution /sdcard/Android/data/com.miui.analytics /sdcard/miad /sdcard/MIUI/.ad 2>/dev/null || true
+echo "  [AOT] 编译桌面 (com.miui.home)..."
+cmd package compile -m speed -f com.miui.home 2>&1 || true
+echo "  [AOT] 编译负一屏 (com.miui.personalassistant)..."
+cmd package compile -m speed -f com.miui.personalassistant 2>&1 || true
+'
+    ok "深度去广告开关与负一屏/桌面极速 AOT 编译已完成！"
+  }
+
+  case "$sub" in
+    1) _do_aosp_on && _do_noads_aot ;;
+    2) _do_aosp_on ;;
+    3) _do_aosp_off ;;
+    4) _do_noads_aot ;;
+    5)
+      mkdir -p "$DL_DIR"
+      fetch_latest_tag
+      local tc_path=""
+      for cand in \
+        "$DL_DIR/$TC_APK" \
+        "$PWD/$TC_APK" \
+        "$PWD/extras/$TC_APK" \
+        "$(find "$EXT_DIR" -maxdepth 3 -name "TelemetryCleaner*.apk" 2>/dev/null | head -n 1 || true)"; do
+        if [ -n "$cand" ] && [ -f "$cand" ]; then
+          tc_path="$cand"; break
+        fi
+      done
+      if [ -z "$tc_path" ]; then
+        tc_path="$DL_DIR/$TC_APK"
+        download_file "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${TC_APK}" "$tc_path" || return 1
+      fi
+      local got_sha
+      got_sha="$(calc_sha256 "$tc_path")"
+      if [ "$got_sha" != "$TC_APK_SHA" ]; then
+        warn "TelemetryCleaner APK 校验不一致，正在重新下载..."
+        rm -f "$tc_path"
+        download_file "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/${TC_APK}" "$tc_path" || return 1
+        [ "$(calc_sha256 "$tc_path")" != "$TC_APK_SHA" ] && { err "TelemetryCleaner SHA256 校验失败！"; return 1; }
+      fi
+      ok "TelemetryCleaner v1.7 APK 校验通过！"
+      "$ADB_BIN" install -r "$tc_path" || return 1
+      ok "TelemetryCleaner v1.7 安装完成！（注：Build 8 系统分区已原生移除全部 9 个小米/运营商遥测与广告组件）"
+      ;;
+    *) return 0 ;;
+  esac
+}
+
 # 非交互 CLI 参数支持（方便脚本/自检调用）
 if [ "${1:-}" = "--check" ]; then
   ensure_platform_tools && action_device_check
@@ -796,8 +950,8 @@ fi
 while true; do
   echo ""
   printf "%s======================================================================%s\n" "$C_BLU" "$C_RST"
-  printf "  %sRedmi K40 (alioth) 澎湃 OS 4 (OS4.0.8.0 Build 7) 自动命令行刷机工具%s\n" "$C_CYN" "$C_RST"
-  echo "  内核: BakaSU v4.2.0-rc3 + SuSFS v2.2.0 | 免模块满血 | 自动防变砖校验"
+  printf "  %sRedmi K40 (alioth) 澎湃 OS 4 (OS4.0.8.0 Build 8) 自动命令行刷机工具%s\n" "$C_CYN" "$C_RST"
+  echo "  内核: BakaSU v4.2.0-rc3 + SuSFS v2.2.0 | 免模块满血 | 原生去遥测去广告"
   echo "  工作目录: $WORK_DIR"
   echo "  下载源  : ${MIRROR_PREFIX:-GitHub 官方直连}"
   printf "%s======================================================================%s\n" "$C_BLU" "$C_RST"
@@ -809,9 +963,10 @@ while true; do
   echo "  [6] 设备连接检测与刷前体检（机型 / BL锁 / 槽位 / 电量）"
   echo "  [7] 快捷重启工具（Fastboot / FastbootD / Recovery / 系统）"
   echo "  [8] 切换 GitHub 下载源（直连 / 自定义加速前缀）"
+  echo "  [9] 开机后免 Root 一键配置：原生 AOSP 安装器 + 深度去广告 + 负一屏极速编译"
   echo "  [0] 退出"
   echo "----------------------------------------------------------------------"
-  read -r -p "请输入数字选项 [0-8]: " choice </dev/tty
+  read -r -p "请输入数字选项 [0-9]: " choice </dev/tty
 
   case "$choice" in
     1)
@@ -846,12 +1001,16 @@ while true; do
       action_mirror_config
       pause_key
       ;;
+    9)
+      action_post_flash_tweak
+      pause_key
+      ;;
     0)
       echo "感谢使用，再见！"
       exit 0
       ;;
     *)
-      warn "无效选项，请输入 0~8。"
+      warn "无效选项，请输入 0~9。"
       ;;
   esac
 done

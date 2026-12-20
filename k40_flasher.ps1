@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Redmi K40 (alioth) HyperOS 4 (OS4.0.8.0 Build 7) 自动命令行刷机工具 (Windows)
+# Redmi K40 (alioth) HyperOS 4 (OS4.0.8.0 Build 8) 自动命令行刷机工具 (Windows)
 # 仓库: https://github.com/anyi11/RedmiK40-HyperOS4-Release
 # 支持: Windows 10 / 11 (PowerShell 5.1 & PowerShell 7+)
 # 开源纯文本脚本，无混淆二进制，全程 SHA256 校验与防变砖保护
@@ -17,9 +17,11 @@ try {
 } catch {}
 
 $script:Repo           = "anyi11/RedmiK40-HyperOS4-Release"
-$script:FallbackTag    = "OS4.0.8.0-Build7"
+$script:FallbackTag    = "OS4.0.8.0-Build8"
 $script:FallbackApk    = "BakaSU_v4.2.0-rc3.APK"
 $script:FallbackApkSha = "c0691ae20e32fc8e33b0f00fd3258d3e77cb4e8260bf2678dad54a26d564de24"
+$script:TcApk          = "TelemetryCleaner-v1.7.apk"
+$script:TcApkSha       = "04eefc57c6c13f1d6bcbe93d3d0b7ab0131dab7cdede052682cdc02448e3c287"
 $script:ReleaseTag     = $script:FallbackTag
 $script:MirrorPrefix   = ""
 $script:AdbBin         = ""
@@ -539,6 +541,7 @@ function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
     Write-Ok "  刷入全部完成！手机正在重启进入澎湃 OS 4 ($($script:ReleaseTag))"
     Write-Ok "  首次开机约需 1~3 分钟，请耐心等待。"
     Write-Ok "  开机后如需 Root，可在主菜单选 [5] 一键安装 BakaSU APK。"
+    Write-Ok "  开机后如需原生 AOSP 安装器 + 深度关闭广告 + 负一屏极速编译，可选 [9]。"
     Write-Ok "============================================================"
 }
 
@@ -747,12 +750,149 @@ function Action-MirrorConfig {
     }
 }
 
+function Invoke-AospInstallerOn {
+    Write-Info "正在启用原生 AOSP 安装程序 (com.android.packageinstaller)..."
+    $comps = @(
+        "com.miui.packageinstaller/com.miui.packageInstaller.InstallStart",
+        "com.miui.packageinstaller/com.android.packageinstaller.UninstallStart",
+        "com.miui.packageinstaller/com.android.packageinstaller.aosp.UnarchiveActivity",
+        "com.miui.packageinstaller/com.android.packageinstaller.aosp.UnarchiveErrorActivity",
+        "com.miui.packageinstaller/com.android.packageinstaller.aosp.DeveloperVerificationInstallStart"
+    )
+    foreach ($u in @("0", "999")) {
+        & $script:AdbBin shell pm install-existing --user $u com.android.packageinstaller 2>$null | Out-Null
+        & $script:AdbBin shell pm enable --user $u com.android.packageinstaller 2>$null | Out-Null
+        foreach ($c in $comps) {
+            & $script:AdbBin shell pm disable --user $u $c 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                & $script:AdbBin shell pm disable-user --user $u $c 2>$null | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    & $script:AdbBin shell su -c "pm disable --user $u $c" 2>$null | Out-Null
+                }
+            }
+        }
+    }
+    Write-Info "APK 安装入口验证:"
+    & $script:AdbBin shell cmd package query-activities --brief -a android.intent.action.INSTALL_PACKAGE -c android.intent.category.DEFAULT -d "content://test/test.apk" 2>$null
+    Write-Ok "已切换为原生 AOSP 安装程序！（随时可选 [3] 无损恢复小米安装器）"
+}
+
+function Invoke-AospInstallerOff {
+    Write-Info "正在恢复小米默认安装程序 (com.miui.packageinstaller)..."
+    $comps = @(
+        "com.miui.packageinstaller/com.miui.packageInstaller.InstallStart",
+        "com.miui.packageinstaller/com.android.packageinstaller.UninstallStart",
+        "com.miui.packageinstaller/com.android.packageinstaller.aosp.UnarchiveActivity",
+        "com.miui.packageinstaller/com.android.packageinstaller.aosp.UnarchiveErrorActivity",
+        "com.miui.packageinstaller/com.android.packageinstaller.aosp.DeveloperVerificationInstallStart"
+    )
+    foreach ($u in @("0", "999")) {
+        foreach ($c in $comps) {
+            & $script:AdbBin shell pm enable --user $u $c 2>$null | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                & $script:AdbBin shell su -c "pm enable --user $u $c" 2>$null | Out-Null
+            }
+        }
+    }
+    Write-Info "APK 安装入口验证:"
+    & $script:AdbBin shell cmd package query-activities --brief -a android.intent.action.INSTALL_PACKAGE -c android.intent.category.DEFAULT -d "content://test/test.apk" 2>$null
+    Write-Ok "已恢复小米默认安装程序！"
+}
+
+function Invoke-NoAdsAndAot {
+    Write-Info "正在清理残余广告/遥测更新包（保留数据升级兼容）..."
+    $pkgs = @(
+        "com.miui.systemAdSolution", "com.miui.hybrid", "com.miui.analytics",
+        "com.miui.bugreport", "com.miui.misightservice", "com.mobiletools.systemhelper",
+        "com.xiaomi.registration", "com.miui.dmregservice"
+    )
+    foreach ($p in $pkgs) {
+        & $script:AdbBin shell pm uninstall --user 0 $p 2>$null | Out-Null
+        & $script:AdbBin shell pm uninstall --user 999 $p 2>$null | Out-Null
+        & $script:AdbBin shell pm uninstall $p 2>$null | Out-Null
+    }
+    Write-Info "正在关闭 14 项全局/系统/安全广告、遥测与后台预下载开关..."
+    & $script:AdbBin shell settings put global personalized_ad_enabled 0
+    & $script:AdbBin shell settings put global passport_ad_status OFF
+    & $script:AdbBin shell settings put global upload_apk_enable 0
+    & $script:AdbBin shell settings delete global ad_aaid 2>$null | Out-Null
+    & $script:AdbBin shell settings put global network_recommendations_enabled 0
+    & $script:AdbBin shell settings put system predownload_cloud_enable 0
+    & $script:AdbBin shell settings put system predownload_v2_enabled 0
+    & $script:AdbBin shell settings put system msa_switch 0
+    & $script:AdbBin shell settings put secure msa_support_new_mode 0
+    & $script:AdbBin shell settings put secure msa_splash_packageInfo "[]"
+    & $script:AdbBin shell settings put secure upload_log_pref 0
+    & $script:AdbBin shell settings put secure upload_debug_log_pref 0
+    & $script:AdbBin shell settings put secure user_experience_program 0
+    & $script:AdbBin shell settings put secure miui_miprotect_risk_app_download_warn 0
+    & $script:AdbBin shell rm -rf /sdcard/Android/data/com.miui.systemAdSolution /sdcard/Android/data/com.miui.analytics /sdcard/miad /sdcard/MIUI/.ad 2>$null | Out-Null
+    Write-Info "正在对桌面与负一屏执行全量 speed AOT 编译（约需 10~25 秒）..."
+    & $script:AdbBin shell cmd package compile -m speed -f com.miui.home
+    & $script:AdbBin shell cmd package compile -m speed -f com.miui.personalassistant
+    Write-Ok "深度去广告开关与负一屏/桌面极速 AOT 编译已完成！"
+}
+
+function Action-PostFlashTweak {
+    if (-not (Ensure-PlatformTools)) { return }
+    $st = Detect-DeviceState
+    if ($st.Mode -ne "adb") {
+        Write-Err "请先正常开机进入系统，打开【开发者选项 → USB 调试】并允许电脑授权后再执行！"
+        return
+    }
+    Write-Host ""
+    Write-Host "================ 开机后一键配置（免 Root · 可逆） ================"
+    Write-Host "  [1] 一键全部配置（推荐：原生 AOSP 安装器 + 14项去广告开关 + 负一屏/桌面极速编译）"
+    Write-Host "  [2] 仅切换为原生 AOSP 安装程序（替代小米安装器，无弹窗无广告）"
+    Write-Host "  [3] 恢复小米默认安装程序（100% 无损回退）"
+    Write-Host "  [4] 仅执行深度去广告开关 + 清理残余更新包 + 负一屏/桌面极速 AOT 编译"
+    Write-Host "  [5] 安装 TelemetryCleaner v1.7 APK（开源小米/运营商遥测可视化清理工具，可选）"
+    Write-Host "  [0] 返回"
+    $sub = (Read-Host "请选择 [0-5]").Trim()
+    switch ($sub) {
+        "1" { Invoke-AospInstallerOn; Invoke-NoAdsAndAot }
+        "2" { Invoke-AospInstallerOn }
+        "3" { Invoke-AospInstallerOff }
+        "4" { Invoke-NoAdsAndAot }
+        "5" {
+            New-Item -ItemType Directory -Path $script:DlDir -Force | Out-Null
+            Fetch-LatestTag
+            $tcPath = ""
+            $cands = @(
+                (Join-Path $script:DlDir $script:TcApk),
+                (Join-Path $script:BaseDir $script:TcApk),
+                (Join-Path $script:BaseDir "extras\$($script:TcApk)")
+            )
+            $extTc = if (Test-Path $script:ExtDir) { Get-ChildItem -Path $script:ExtDir -Filter "TelemetryCleaner*.apk" -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+            if ($extTc) { $cands += $extTc.FullName }
+            foreach ($c in $cands) { if ($c -and (Test-Path $c)) { $tcPath = $c; break } }
+            if (-not $tcPath) {
+                $tcPath = Join-Path $script:DlDir $script:TcApk
+                Download-File "https://github.com/$($script:Repo)/releases/download/$($script:ReleaseTag)/$($script:TcApk)" $tcPath
+            }
+            if ((Get-FileSha256Lower $tcPath) -ne $script:TcApkSha) {
+                Write-Warn "TelemetryCleaner APK 校验不一致，重新下载..."
+                Remove-Item -Force $tcPath -ErrorAction SilentlyContinue
+                Download-File "https://github.com/$($script:Repo)/releases/download/$($script:ReleaseTag)/$($script:TcApk)" $tcPath
+                if ((Get-FileSha256Lower $tcPath) -ne $script:TcApkSha) {
+                    Write-Err "TelemetryCleaner SHA256 校验失败！"; return
+                }
+            }
+            Write-Ok "TelemetryCleaner v1.7 APK 校验通过！"
+            & $script:AdbBin install -r $tcPath
+            if ($LASTEXITCODE -ne 0) { Write-Err "ADB 安装失败，请检查手机屏幕提示。"; return }
+            Write-Ok "TelemetryCleaner v1.7 安装完成！（注：Build 8 系统分区已原生移除全部 9 个小米/运营商遥测与广告组件）"
+        }
+        default { return }
+    }
+}
+
 # 主交互循环
 while ($true) {
     Write-Host ""
     Write-Host "======================================================================" -ForegroundColor Blue
-    Write-Host "  Redmi K40 (alioth) 澎湃 OS 4 (OS4.0.8.0 Build 7) 自动命令行刷机工具" -ForegroundColor Cyan
-    Write-Host "  内核: BakaSU v4.2.0-rc3 + SuSFS v2.2.0 | 免模块满血 | 自动防变砖校验"
+    Write-Host "  Redmi K40 (alioth) 澎湃 OS 4 (OS4.0.8.0 Build 8) 自动命令行刷机工具" -ForegroundColor Cyan
+    Write-Host "  内核: BakaSU v4.2.0-rc3 + SuSFS v2.2.0 | 免模块满血 | 原生去遥测去广告"
     Write-Host "  工作目录: $($script:WorkDir)"
     $srcTxt = if ($script:MirrorPrefix) { $script:MirrorPrefix } else { "GitHub 官方直连" }
     Write-Host "  下载源  : $srcTxt"
@@ -765,9 +905,10 @@ while ($true) {
     Write-Host "  [6] 设备连接检测与刷前体检（机型 / BL锁 / 槽位 / 电量）"
     Write-Host "  [7] 快捷重启工具（Fastboot / FastbootD / Recovery / 系统）"
     Write-Host "  [8] 切换 GitHub 下载源（直连 / 自定义加速前缀）"
+    Write-Host "  [9] 开机后免 Root 一键配置：原生 AOSP 安装器 + 深度去广告 + 负一屏极速编译"
     Write-Host "  [0] 退出"
     Write-Host "----------------------------------------------------------------------"
-    $choice = (Read-Host "请输入数字选项 [0-8]").Trim()
+    $choice = (Read-Host "请输入数字选项 [0-9]").Trim()
 
     try {
         switch ($choice) {
@@ -783,14 +924,15 @@ while ($true) {
                 }
                 Pause-Menu
             }
-            "3" { Action-FlashLocal;     Pause-Menu }
-            "4" { Action-FlashBootOnly;  Pause-Menu }
-            "5" { Action-InstallBakaSu;  Pause-Menu }
-            "6" { Action-DeviceCheck;    Pause-Menu }
-            "7" { Action-RebootMenu;     Pause-Menu }
-            "8" { Action-MirrorConfig;   Pause-Menu }
+            "3" { Action-FlashLocal;      Pause-Menu }
+            "4" { Action-FlashBootOnly;   Pause-Menu }
+            "5" { Action-InstallBakaSu;   Pause-Menu }
+            "6" { Action-DeviceCheck;     Pause-Menu }
+            "7" { Action-RebootMenu;      Pause-Menu }
+            "8" { Action-MirrorConfig;    Pause-Menu }
+            "9" { Action-PostFlashTweak;  Pause-Menu }
             "0" { Write-Host "感谢使用，再见！"; break }
-            default { Write-Warn "无效选项，请输入 0~8。" }
+            default { Write-Warn "无效选项，请输入 0~9。" }
         }
         if ($choice -eq "0") { break }
     } catch {
