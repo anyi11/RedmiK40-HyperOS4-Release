@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Redmi K40 (alioth) HyperOS 4 (OS4.0.8.0 Build 8) 自动命令行刷机工具 (Windows)
+# Redmi K40 (alioth) HyperOS 4 · 小米 18 (OS4.0.6.0 Build 4) 自动命令行刷机工具 (Windows)
 # 仓库: https://github.com/anyi11/RedmiK40-HyperOS4-Release
 # 支持: Windows 10 / 11 (PowerShell 5.1 & PowerShell 7+)
 # 开源纯文本脚本，无混淆二进制，全程 SHA256 校验与防变砖保护
@@ -17,11 +17,13 @@ try {
 } catch {}
 
 $script:Repo           = "anyi11/RedmiK40-HyperOS4-Release"
-$script:FallbackTag    = "OS4.0.8.0-Build8"
+$script:FallbackTag    = "OS4.0.6.0-Xiaomi18-Build4"
 $script:FallbackApk    = "BakaSU_v4.2.0-rc3.APK"
 $script:FallbackApkSha = "c0691ae20e32fc8e33b0f00fd3258d3e77cb4e8260bf2678dad54a26d564de24"
 $script:TcApk          = "TelemetryCleaner-v1.7.apk"
 $script:TcApkSha       = "04eefc57c6c13f1d6bcbe93d3d0b7ab0131dab7cdede052682cdc02448e3c287"
+$script:BootImgSha     = "d0db78e85a4479a6bb98ac3d4c1bdb10e26342d3885a62059fb19a8fbd4bd70f"
+$script:LogoImgSha     = "1fb4ea90e1f156ae9fd259a1f7838b20527cdb8b37446d424d53109b9780f72a"
 $script:ReleaseTag     = $script:FallbackTag
 $script:MirrorPrefix   = ""
 $script:AdbBin         = ""
@@ -258,6 +260,25 @@ function Verify-K40AndSlot {
     return $true
 }
 
+function Ensure-BootloaderMode {
+    if ($script:CurUserspace -eq "yes") {
+        Write-Info "检测到设备当前处于 FastbootD，正在切回 Bootloader 模式以刷入引导与开机第一屏..."
+        Invoke-FbChecked @("reboot", "bootloader")
+        for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Seconds 2
+            $st = Detect-DeviceState
+            if ($st.Mode -eq "fastboot") {
+                $script:CurUserspace = "no"
+                Write-Ok "已切回 Bootloader Fastboot 模式！"
+                return $true
+            }
+        }
+        Write-Err "未能切回 Bootloader 模式，请手动长按【音量下 + 电源键】进 FASTBOOT 后重试。"
+        return $false
+    }
+    return $true
+}
+
 function Merge-SplitFiles([string[]]$PartFiles, [string]$DestZip) {
     Write-Info "正在以流式方式合并 $($PartFiles.Count) 个分卷到: $DestZip ..."
     $buf = New-Object byte[] (4MB)
@@ -286,7 +307,7 @@ function Extract-LargeZip([string]$ZipPath, [string]$DestDir) {
     }
     New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
 
-    Write-Info "正在解压刷机包（约 4.7 GB，需要 20~60 秒）..."
+    Write-Info "正在解压刷机包（约 5 GB，需要 20~60 秒）..."
     $sevenZ = Get-Command "7z.exe" -ErrorAction SilentlyContinue
     if (-not $sevenZ -and (Test-Path "C:\Program Files\7-Zip\7z.exe")) {
         $sevenZ = Get-Item "C:\Program Files\7-Zip\7z.exe"
@@ -315,10 +336,15 @@ function Verify-ImagesDir([string]$ImgDir) {
             return $false
         }
     }
+    $imgCount = 9
+    if (Test-Path (Join-Path $ImgDir "logo.img")) {
+        $imgCount = 10
+        Write-Info "已检测到小米 18 适配开机第一屏镜像: logo.img"
+    }
 
     $sumsFile = Join-Path $ImgDir "SHA256SUMS.txt"
     if (Test-Path $sumsFile) {
-        Write-Info "正在校验 9 个分区镜像 SHA256（防坏包变砖，约 15 秒）..."
+        Write-Info "正在校验 $imgCount 个分区镜像 SHA256（防坏包变砖，约 15 秒）..."
         foreach ($line in (Get-Content $sumsFile)) {
             if ($line -match '^([0-9a-fA-F]{64})\s+(.+)$') {
                 $exp = $matches[1].ToLowerInvariant()
@@ -332,9 +358,9 @@ function Verify-ImagesDir([string]$ImgDir) {
                 Write-Host "    [OK] $rel" -ForegroundColor DarkGreen
             }
         }
-        Write-Ok "全部 9 个分区镜像 SHA256 校验 100% 通过！"
+        Write-Ok "全部 $imgCount 个分区镜像 SHA256 校验 100% 通过！"
     } else {
-        Write-Warn "未找到 $sumsFile，跳过哈希校验（已确认 9 个镜像均存在）。"
+        Write-Warn "未找到 $sumsFile，跳过哈希校验（已确认 $imgCount 个镜像均存在）。"
     }
     return $true
 }
@@ -347,16 +373,18 @@ function Prepare-RomFromDir([string]$SrcDir, [string]$HintZip = "") {
     } elseif ((Test-Path (Join-Path $SrcDir "images\system.img")) -and (Test-Path (Join-Path $SrcDir "images\boot.img"))) {
         $script:RomImgDir = Join-Path $SrcDir "images"
     } else {
-        # 检查是否已有已解压镜像目录
-        $searchRoots = @($SrcDir, $script:ExtDir) | Where-Object { $_ -and (Test-Path $_) }
-        $cand = if ($searchRoots) { Get-ChildItem -Path $searchRoots -Filter "system.img" -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
-        if ($cand -and (Test-Path (Join-Path $cand.DirectoryName "boot.img"))) {
-            Write-Info "检测到已解压镜像目录: $($cand.DirectoryName)，正在校验..."
-            if (Verify-ImagesDir $cand.DirectoryName) {
-                $script:RomImgDir = $cand.DirectoryName
-                return $true
+        # 仅当无指定新版本 hint_zip 时复用已有解压目录
+        if (-not $HintZip) {
+            $searchRoots = @($SrcDir, $script:ExtDir) | Where-Object { $_ -and (Test-Path $_) }
+            $cand = if ($searchRoots) { Get-ChildItem -Path $searchRoots -Filter "system.img" -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+            if ($cand -and (Test-Path (Join-Path $cand.DirectoryName "boot.img"))) {
+                Write-Info "检测到已解压镜像目录: $($cand.DirectoryName)，正在校验..."
+                if (Verify-ImagesDir $cand.DirectoryName) {
+                    $script:RomImgDir = $cand.DirectoryName
+                    return $true
+                }
+                Write-Warn "已有解压镜像校验未通过，将重新合并解压..."
             }
-            Write-Warn "已有解压镜像校验未通过，将重新合并解压..."
         }
 
         $mergedZip = ""
@@ -368,7 +396,11 @@ function Prepare-RomFromDir([string]$SrcDir, [string]$HintZip = "") {
         }
 
         if (-not $mergedZip) {
-            $parts = Get-ChildItem -Path $SrcDir -Filter "*.zip.00*" -File -ErrorAction SilentlyContinue | Sort-Object Name
+            $partFilter = if ($HintZip) { "$HintZip.00*" } else { "*.zip.00*" }
+            $parts = Get-ChildItem -Path $SrcDir -Filter $partFilter -File -ErrorAction SilentlyContinue | Sort-Object Name
+            if (-not $parts -or $parts.Count -eq 0) {
+                $parts = Get-ChildItem -Path $SrcDir -Filter "*.zip.00*" -File -ErrorAction SilentlyContinue | Sort-Object Name
+            }
             if (-not $parts -or $parts.Count -eq 0) {
                 Write-Err "目录 $SrcDir 下未找到刷机包 .zip、.zip.001 分卷或 images 目录！"
                 return $false
@@ -455,16 +487,18 @@ function Invoke-FbChecked([string[]]$FbArgs) {
 
 function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
     $modeTxt = if ($Wipe) { "全新刷入（清除全部用户数据）" } else { "保留数据升级（不清除 /data）" }
+    $hasLogo = Test-Path (Join-Path $ImgDir "logo.img")
     Write-Host ""
     Write-Host "============================================================"
     Write-Host "  即将执行: $modeTxt" -ForegroundColor Yellow
     Write-Host "  镜像目录: $ImgDir"
     Write-Host "  保护策略: 严格保留原厂 vendor / odm / 基带分区"
+    if ($hasLogo) { Write-Host "  开机首屏: 同步刷入小米 18 适配 1080×2400 logo.img" }
     Write-Host "============================================================"
     if ($Wipe) {
         Write-Warn "【重要提醒】全新刷入将清空手机所有个人照片、应用与数据，请确保已备份！"
     } else {
-        Write-Warn "【重要提醒】保留数据升级仅限同系 HyperOS 4 移植版覆盖升级；跨版本请选全新刷入！"
+        Write-Warn "【重要提醒】保留数据升级仅限同系 HyperOS 4 (Android 17) 覆盖升级；跨版本请选全新刷入！"
     }
 
     $confirm = Read-Host "确认开始刷入？请输入大写 YES 回车继续"
@@ -475,17 +509,21 @@ function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
 
     if (-not (Ensure-FastbootReady)) { return }
     if (-not (Verify-K40AndSlot))    { return }
+    if ($hasLogo -and (-not (Ensure-BootloaderMode))) { return }
 
     $s = $script:CurSlot
     $o = $script:OtherSlot
 
     Write-Host ""
-    Write-Info "[1/4] 刷入引导与校验分区至槽位 _$s ..."
+    Write-Info "[1/4] 刷入引导、校验与开机第一屏分区至槽位 _$s ..."
     Invoke-FbChecked @("flash", "boot_$s",        (Join-Path $ImgDir "boot.img"))
     Invoke-FbChecked @("flash", "vendor_boot_$s", (Join-Path $ImgDir "vendor_boot.img"))
     Invoke-FbChecked @("flash", "dtbo_$s",        (Join-Path $ImgDir "dtbo.img"))
     Invoke-FbChecked @("--disable-verity", "--disable-verification", "flash", "vbmeta_$s",        (Join-Path $ImgDir "vbmeta.img"))
     Invoke-FbChecked @("--disable-verity", "--disable-verification", "flash", "vbmeta_system_$s", (Join-Path $ImgDir "vbmeta_system.img"))
+    if ($hasLogo) {
+        Invoke-FbChecked @("flash", "logo", (Join-Path $ImgDir "logo.img"))
+    }
 
     if ($script:CurUserspace -ne "yes") {
         Write-Host ""
@@ -538,8 +576,8 @@ function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
 
     Write-Host ""
     Write-Ok "============================================================"
-    Write-Ok "  刷入全部完成！手机正在重启进入澎湃 OS 4 ($($script:ReleaseTag))"
-    Write-Ok "  首次开机约需 1~3 分钟，请耐心等待。"
+    Write-Ok "  刷入全部完成！手机正在重启进入小米 18 澎湃 OS 4 ($($script:ReleaseTag))"
+    Write-Ok "  首次双清开机约需 1~3 分钟，覆盖升级约需 30~40 秒，请耐心等待。"
     Write-Ok "  开机后如需 Root，可在主菜单选 [5] 一键安装 BakaSU APK。"
     Write-Ok "  开机后如需原生 AOSP 安装器 + 深度关闭广告 + 负一屏极速编译，可选 [9]。"
     Write-Ok "============================================================"
@@ -576,32 +614,76 @@ function Action-FlashLocal {
 function Action-FlashBootOnly {
     if (-not (Ensure-PlatformTools)) { return }
     Write-Host ""
-    Write-Info "该模式仅刷入 boot.img（保留全部系统与数据），适用于单独更新 BakaSU 内核。"
-    $bootPath = ""
-    $bootRoots = @($script:ExtDir, $script:BaseDir) | Where-Object { $_ -and (Test-Path $_) }
-    $autoBoot = if ($bootRoots) { Get-ChildItem -Path $bootRoots -Filter "boot.img" -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
-    if ($autoBoot) {
-        Write-Info "检测到本地 boot.img: $($autoBoot.FullName)"
-        $ans = Read-Host "直接使用此文件？[Y/n]"
-        if ($ans -notmatch '^[nN]') { $bootPath = $autoBoot.FullName }
-    }
-    if (-not $bootPath) {
-        $bootPath = (Read-Host "请拖入或输入 boot.img 文件路径（输入 q 返回）").Trim().Trim('"').Trim("'")
-        if (-not $bootPath -or $bootPath -match '^[qQ]$') { return }
-    }
-    if (-not (Test-Path $bootPath)) {
-        Write-Err "文件不存在: $bootPath"
-        return
-    }
-    Write-Info "boot.img SHA256: $(Get-FileSha256Lower $bootPath)"
-    $confirm = Read-Host "确认仅刷入此 boot.img 到当前活动槽位？输入 YES 继续"
-    if ($confirm -cne "YES") { Write-Warn "已取消。"; return }
+    Write-Host "================ 单独刷入内核 / 开机第一屏（保留全部数据） ================"
+    Write-Host "  [1] 单独刷入 boot.img（4.19.325 ThinLTO + AdrenoBoost + BakaSU v4.2.0-rc3 内核）"
+    Write-Host "  [2] 单独刷入 logo.img（小米 18 官方 1080×2400 适配开机第一屏）"
+    Write-Host "  [0] 返回"
+    $sub = (Read-Host "请选择 [0-2]").Trim()
+    if ($sub -eq "1") {
+        $bootPath = ""
+        $bootRoots = @($script:ExtDir, $script:DlDir, $script:BaseDir) | Where-Object { $_ -and (Test-Path $_) }
+        $autoBoot = if ($bootRoots) { Get-ChildItem -Path $bootRoots -Filter "boot.img" -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+        if ($autoBoot) {
+            Write-Info "检测到本地 boot.img: $($autoBoot.FullName)"
+            $ans = Read-Host "直接使用此文件？[Y/n]"
+            if ($ans -notmatch '^[nN]') { $bootPath = $autoBoot.FullName }
+        }
+        if (-not $bootPath) {
+            $bootPath = (Read-Host "拖入本地 boot.img 路径，或直接回车自动从 GitHub 下载最新 boot.img").Trim().Trim('"').Trim("'")
+            if (-not $bootPath) {
+                New-Item -ItemType Directory -Path $script:DlDir -Force | Out-Null
+                Fetch-LatestTag
+                $bootPath = Join-Path $script:DlDir "boot.img"
+                Download-File "https://github.com/$($script:Repo)/releases/download/$($script:ReleaseTag)/boot.img" $bootPath
+                if ($script:ReleaseTag -eq $script:FallbackTag -and (Get-FileSha256Lower $bootPath) -ne $script:BootImgSha) {
+                    Write-Err "boot.img SHA256 校验失败！"
+                    return
+                }
+            }
+        }
+        if (-not (Test-Path $bootPath)) {
+            Write-Err "文件不存在: $bootPath"
+            return
+        }
+        Write-Info "boot.img SHA256: $(Get-FileSha256Lower $bootPath)"
+        $confirm = Read-Host "确认仅刷入此 boot.img 到当前活动槽位？输入 YES 继续"
+        if ($confirm -cne "YES") { Write-Warn "已取消。"; return }
 
-    if (-not (Ensure-FastbootReady)) { return }
-    if (-not (Verify-K40AndSlot))    { return }
-    Invoke-FbChecked @("flash", "boot_$($script:CurSlot)", $bootPath)
-    Invoke-FbChecked @("reboot")
-    Write-Ok "boot.img 刷入完成，手机正在重启！"
+        if (-not (Ensure-FastbootReady)) { return }
+        if (-not (Verify-K40AndSlot))    { return }
+        Invoke-FbChecked @("flash", "boot_$($script:CurSlot)", $bootPath)
+        Invoke-FbChecked @("reboot")
+        Write-Ok "boot.img 刷入完成，手机正在重启！"
+    } elseif ($sub -eq "2") {
+        $logoPath = ""
+        $logoRoots = @($script:ExtDir, $script:DlDir, $script:BaseDir) | Where-Object { $_ -and (Test-Path $_) }
+        $autoLogo = if ($logoRoots) { Get-ChildItem -Path $logoRoots -Filter "logo.img" -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+        if ($autoLogo) {
+            Write-Info "检测到本地 logo.img: $($autoLogo.FullName)"
+            $ans = Read-Host "直接使用此文件？[Y/n]"
+            if ($ans -notmatch '^[nN]') { $logoPath = $autoLogo.FullName }
+        }
+        if (-not $logoPath) {
+            New-Item -ItemType Directory -Path $script:DlDir -Force | Out-Null
+            Fetch-LatestTag
+            $logoPath = Join-Path $script:DlDir "logo.img"
+            Download-File "https://github.com/$($script:Repo)/releases/download/$($script:ReleaseTag)/logo.img" $logoPath
+            if ($script:ReleaseTag -eq $script:FallbackTag -and (Get-FileSha256Lower $logoPath) -ne $script:LogoImgSha) {
+                Write-Err "logo.img SHA256 校验失败！"
+                return
+            }
+        }
+        Write-Info "logo.img SHA256: $(Get-FileSha256Lower $logoPath)"
+        $confirm = Read-Host "确认刷入小米 18 适配开机第一屏 logo.img？输入 YES 继续"
+        if ($confirm -cne "YES") { Write-Warn "已取消。"; return }
+
+        if (-not (Ensure-FastbootReady))  { return }
+        if (-not (Verify-K40AndSlot))     { return }
+        if (-not (Ensure-BootloaderMode)) { return }
+        Invoke-FbChecked @("flash", "logo", $logoPath)
+        Invoke-FbChecked @("reboot")
+        Write-Ok "小米 18 开机第一屏 logo.img 刷入完成，手机正在重启！"
+    }
 }
 
 function Action-InstallBakaSu {
@@ -881,7 +963,7 @@ function Action-PostFlashTweak {
             Write-Ok "TelemetryCleaner v1.7 APK 校验通过！"
             & $script:AdbBin install -r $tcPath
             if ($LASTEXITCODE -ne 0) { Write-Err "ADB 安装失败，请检查手机屏幕提示。"; return }
-            Write-Ok "TelemetryCleaner v1.7 安装完成！（注：Build 8 系统分区已原生移除全部 9 个小米/运营商遥测与广告组件）"
+            Write-Ok "TelemetryCleaner v1.7 安装完成！（注：Build 4 系统分区已原生移除全部小米/运营商遥测与广告组件）"
         }
         default { return }
     }
@@ -891,8 +973,8 @@ function Action-PostFlashTweak {
 while ($true) {
     Write-Host ""
     Write-Host "======================================================================" -ForegroundColor Blue
-    Write-Host "  Redmi K40 (alioth) 澎湃 OS 4 (OS4.0.8.0 Build 8) 自动命令行刷机工具" -ForegroundColor Cyan
-    Write-Host "  内核: BakaSU v4.2.0-rc3 + SuSFS v2.2.0 | 免模块满血 | 原生去遥测去广告"
+    Write-Host "  Redmi K40 (alioth) 澎湃 OS 4 · 小米 18 (OS4.0.6.0 Build 4) 刷机工具" -ForegroundColor Cyan
+    Write-Host "  全功能适配 | 小米18首屏/动画 | 硬件DC调光 | 原生48缓存控流 | 免模块满血"
     Write-Host "  工作目录: $($script:WorkDir)"
     $srcTxt = if ($script:MirrorPrefix) { $script:MirrorPrefix } else { "GitHub 官方直连" }
     Write-Host "  下载源  : $srcTxt"
@@ -900,7 +982,7 @@ while ($true) {
     Write-Host "  [1] 全自动下载 + 校验 + 全新刷入（双清，首次从澎湃1/MIUI刷入推荐）"
     Write-Host "  [2] 全自动下载 + 校验 + 保留数据升级（仅限同系 HyperOS 4 覆盖升级）"
     Write-Host "  [3] 使用本地已下载的刷机包 / 分卷刷入（自动合并、校验、解压）"
-    Write-Host "  [4] 仅刷入 boot.img 内核（单独更新 BakaSU v4.2.0-rc3 内核）"
+    Write-Host "  [4] 单独刷入 boot.img 内核 或 小米 18 适配开机第一屏 logo.img"
     Write-Host "  [5] 开机后一键通过 ADB 安装 BakaSU v4.2.0-rc3 管理器 APK"
     Write-Host "  [6] 设备连接检测与刷前体检（机型 / BL锁 / 槽位 / 电量）"
     Write-Host "  [7] 快捷重启工具（Fastboot / FastbootD / Recovery / 系统）"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Redmi K40 (alioth) HyperOS 4 (OS4.0.8.0 Build 8) 自动命令行刷机工具
+# Redmi K40 (alioth) HyperOS 4 · 小米 18 (OS4.0.6.0 Build 4) 自动命令行刷机工具
 # 仓库: https://github.com/anyi11/RedmiK40-HyperOS4-Release
 # 支持: macOS / Linux (Bash 3.2+)
 # 开源纯文本脚本，无混淆二进制，全程 SHA256 校验与防变砖保护
@@ -9,12 +9,14 @@
 set -u
 
 REPO="anyi11/RedmiK40-HyperOS4-Release"
-FALLBACK_TAG="OS4.0.8.0-Build8"
-FALLBACK_ZIP="RedmiK40_HyperOS4_OS4.0.8.0_Build8_FastbootD.zip"
+FALLBACK_TAG="OS4.0.6.0-Xiaomi18-Build4"
+FALLBACK_ZIP="RedmiK40_HyperOS4_Xiaomi18_OS4.0.6.0_Build4_FastbootD.zip"
 FALLBACK_APK="BakaSU_v4.2.0-rc3.APK"
 FALLBACK_APK_SHA="c0691ae20e32fc8e33b0f00fd3258d3e77cb4e8260bf2678dad54a26d564de24"
 TC_APK="TelemetryCleaner-v1.7.apk"
 TC_APK_SHA="04eefc57c6c13f1d6bcbe93d3d0b7ab0131dab7cdede052682cdc02448e3c287"
+BOOT_IMG_SHA="d0db78e85a4479a6bb98ac3d4c1bdb10e26342d3885a62059fb19a8fbd4bd70f"
+LOGO_IMG_SHA="1fb4ea90e1f156ae9fd259a1f7838b20527cdb8b37446d424d53109b9780f72a"
 
 # 运行目录处理（兼容 bash <(curl ...) 无实体脚本路径场景）
 if [ -w "$PWD" ]; then
@@ -95,7 +97,7 @@ download_file() {
   fi
 }
 
-# 查询最新 Release Tag（API 受限时自动回退到 Build 8）
+# 查询最新 Release Tag（API 受限时自动回退到 Xiaomi 18 Build 4）
 fetch_latest_tag() {
   local tag=""
   if command -v curl >/dev/null 2>&1; then
@@ -286,7 +288,29 @@ verify_k40_and_slot() {
   return 0
 }
 
-# 从 Release 下载全部 3 个分卷 + SHA256SUMS.txt 并逐卷校验
+# 确保设备处于 Bootloader Fastboot 模式（非 FastbootD），用于刷写 logo / vbmeta 等分区
+ensure_bootloader_mode() {
+  if [ "$CUR_USERSPACE" = "yes" ]; then
+    info "检测到设备当前处于 FastbootD，正在切回 Bootloader 模式以刷入引导与开机第一屏..."
+    "$FB_BIN" reboot bootloader || return 1
+    local i st mode
+    for i in $(seq 1 20); do
+      sleep 2
+      st="$(detect_device_state || true)"
+      mode="${st%%:*}"
+      if [ "$mode" = "fastboot" ]; then
+        CUR_USERSPACE="no"
+        ok "已切回 Bootloader Fastboot 模式！"
+        return 0
+      fi
+    done
+    err "未能切回 Bootloader 模式，请手动长按【音量下 + 电源键】进 FASTBOOT 后重试。"
+    return 1
+  fi
+  return 0
+}
+
+# 从 Release 下载全部分卷 + SHA256SUMS.txt 并逐卷校验
 download_and_prepare_rom() {
   mkdir -p "$DL_DIR" "$EXT_DIR"
   fetch_latest_tag
@@ -354,7 +378,7 @@ download_and_prepare_rom() {
   prepare_rom_from_dir "$DL_DIR" "$zip_base"
 }
 
-# 从指定目录合并分卷/解压并校验 9 个分区镜像，输出 ROM_IMG_DIR
+# 从指定目录合并分卷/解压并校验全部分区镜像，输出 ROM_IMG_DIR
 prepare_rom_from_dir() {
   local src_dir="$1"
   local hint_zip="${2:-}"
@@ -366,13 +390,13 @@ prepare_rom_from_dir() {
   elif [ -f "$src_dir/images/system.img" ] && [ -f "$src_dir/images/boot.img" ]; then
     ROM_IMG_DIR="$src_dir/images"
   else
-    # 情况 2：检查是否存在已解压子目录
+    # 情况 2：检查是否存在已解压子目录（当 src_dir 中没有更新版本 zip 时复用）
     local found_img
     found_img="$(find "$src_dir" "$EXT_DIR" -maxdepth 3 -name "system.img" 2>/dev/null | head -n 1 || true)"
     if [ -n "$found_img" ] && [ -f "$(dirname "$found_img")/boot.img" ]; then
       local cand_dir
       cand_dir="$(dirname "$found_img")"
-      if [ -f "$cand_dir/SHA256SUMS.txt" ]; then
+      if [ -f "$cand_dir/SHA256SUMS.txt" ] && [ -z "$hint_zip" ]; then
         info "检测到已解压镜像目录: $cand_dir，正在校验..."
         if verify_images_dir "$cand_dir"; then
           ROM_IMG_DIR="$cand_dir"
@@ -391,8 +415,12 @@ prepare_rom_from_dir() {
     fi
 
     if [ -z "$merged_zip" ]; then
-      local first_part
-      first_part="$(ls -1 "$src_dir"/*.zip.001 2>/dev/null | head -n 1 || true)"
+      local first_part=""
+      if [ -n "$hint_zip" ] && [ -f "$src_dir/${hint_zip}.001" ]; then
+        first_part="$src_dir/${hint_zip}.001"
+      else
+        first_part="$(ls -1 "$src_dir"/*.zip.001 2>/dev/null | head -n 1 || true)"
+      fi
       if [ -z "$first_part" ]; then
         err "目录 $src_dir 下未找到刷机包 .zip、.zip.001 分卷或 images/ 目录！"
         return 1
@@ -409,7 +437,7 @@ prepare_rom_from_dir() {
       return 1
     fi
 
-    info "正在解压刷机包（约 4.7 GB，需要 20~60 秒）..."
+    info "正在解压刷机包（约 5 GB，需要 20~60 秒）..."
     rm -rf "$EXT_DIR"
     mkdir -p "$EXT_DIR"
     unzip -o "$merged_zip" -d "$EXT_DIR" >/dev/null || return 1
@@ -426,32 +454,36 @@ prepare_rom_from_dir() {
   verify_images_dir "$ROM_IMG_DIR"
 }
 
-# 校验 9 个分区镜像的完整性和 SHA256
+# 校验全部分区镜像（9 必选 + logo.img）的完整性和 SHA256
 verify_images_dir() {
   local img_dir="$1"
-  local p
+  local p img_count=9
   for p in boot vendor_boot dtbo vbmeta vbmeta_system system system_ext product mi_ext; do
     if [ ! -f "$img_dir/${p}.img" ]; then
       err "缺少关键分区镜像: $img_dir/${p}.img"
       return 1
     fi
   done
+  if [ -f "$img_dir/logo.img" ]; then
+    img_count=10
+    info "已检测到小米 18 适配开机第一屏镜像: logo.img"
+  fi
 
   if [ -f "$img_dir/SHA256SUMS.txt" ]; then
-    info "正在校验 9 个分区镜像 SHA256（防坏包变砖，约 15 秒）..."
+    info "正在校验 ${img_count} 个分区镜像 SHA256（防坏包变砖，约 15 秒）..."
     if command -v sha256sum >/dev/null 2>&1; then
       (cd "$img_dir" && sha256sum -c SHA256SUMS.txt) || { err "镜像 SHA256 校验失败！"; return 1; }
     elif command -v shasum >/dev/null 2>&1; then
       (cd "$img_dir" && shasum -a 256 -c SHA256SUMS.txt) || { err "镜像 SHA256 校验失败！"; return 1; }
     fi
-    ok "全部 9 个分区镜像 SHA256 校验 100% 通过！"
+    ok "全部 ${img_count} 个分区镜像 SHA256 校验 100% 通过！"
   else
-    warn "未找到 $img_dir/SHA256SUMS.txt，跳过哈希校验（已确认 9 个镜像均存在）。"
+    warn "未找到 $img_dir/SHA256SUMS.txt，跳过哈希校验（已确认 ${img_count} 个镜像均存在）。"
   fi
   return 0
 }
 
-# 执行完整 9 分区刷入（wipe=1 全新双清，wipe=0 保留数据）
+# 执行完整 10 分区刷入（wipe=1 全新双清，wipe=0 保留数据）
 flash_full_rom() {
   local img_dir="$1"
   local wipe="$2"
@@ -463,11 +495,12 @@ flash_full_rom() {
   printf "  即将执行: %s%s%s\n" "$C_YLW" "$mode_txt" "$C_RST"
   echo "  镜像目录: $img_dir"
   echo "  保护策略: 严格保留原厂 vendor / odm / 基带分区"
+  [ -f "$img_dir/logo.img" ] && echo "  开机首屏: 同步刷入小米 18 适配 1080×2400 logo.img"
   echo "============================================================"
   if [ "$wipe" = "1" ]; then
     warn "【重要提醒】全新刷入将清空手机所有个人照片、应用与数据，请确保已备份！"
   else
-    warn "【重要提醒】保留数据升级仅限同系 HyperOS 4 移植版覆盖升级；跨版本（如澎湃1/MIUI）请选全新刷入！"
+    warn "【重要提醒】保留数据升级仅限同系 HyperOS 4 (Android 17) 覆盖升级；跨版本（如澎湃1/MIUI）请选全新刷入！"
   fi
 
   read -r -p "确认开始刷入？请输入大写 YES 回车继续: " confirm </dev/tty
@@ -478,14 +511,20 @@ flash_full_rom() {
 
   ensure_fastboot_ready || return 1
   verify_k40_and_slot || return 1
+  if [ -f "$img_dir/logo.img" ]; then
+    ensure_bootloader_mode || return 1
+  fi
 
   echo ""
-  info "[1/4] 刷入引导与校验分区至槽位 _${CUR_SLOT} ..."
+  info "[1/4] 刷入引导、校验与开机第一屏分区至槽位 _${CUR_SLOT} ..."
   "$FB_BIN" flash "boot_${CUR_SLOT}" "$img_dir/boot.img" || return 1
   "$FB_BIN" flash "vendor_boot_${CUR_SLOT}" "$img_dir/vendor_boot.img" || return 1
   "$FB_BIN" flash "dtbo_${CUR_SLOT}" "$img_dir/dtbo.img" || return 1
   "$FB_BIN" --disable-verity --disable-verification flash "vbmeta_${CUR_SLOT}" "$img_dir/vbmeta.img" || return 1
   "$FB_BIN" --disable-verity --disable-verification flash "vbmeta_system_${CUR_SLOT}" "$img_dir/vbmeta_system.img" || return 1
+  if [ -f "$img_dir/logo.img" ]; then
+    "$FB_BIN" flash logo "$img_dir/logo.img" || return 1
+  fi
 
   if [ "$CUR_USERSPACE" != "yes" ]; then
     echo ""
@@ -539,8 +578,8 @@ flash_full_rom() {
 
   echo ""
   ok "============================================================"
-  ok "  刷入全部完成！手机正在重启进入澎湃 OS 4 (${RELEASE_TAG})"
-  ok "  首次开机约需 1~3 分钟，请耐心等待。"
+  ok "  刷入全部完成！手机正在重启进入小米 18 澎湃 OS 4 (${RELEASE_TAG})"
+  ok "  首次双清开机约需 1~3 分钟，覆盖升级约需 30~40 秒，请耐心等待。"
   ok "  开机后如需 Root，可在主菜单选 [5] 一键安装 BakaSU APK。"
   ok "  开机后如需原生 AOSP 安装器 + 深度关闭广告 + 负一屏极速编译，可选 [9]。"
   ok "============================================================"
@@ -557,7 +596,6 @@ action_flash_local() {
   [ -z "$user_path" ] && user_path="$PWD"
 
   if [ -f "$user_path" ]; then
-    # 用户直接拖入了 .zip 或 .zip.001 文件
     local fdir
     fdir="$(dirname "$user_path")"
     prepare_rom_from_dir "$fdir" "$(basename "${user_path%.001}")" || return 1
@@ -581,44 +619,86 @@ action_flash_local() {
   esac
 }
 
-# 选项 [4]: 仅刷入 boot.img（BakaSU v4.2.0-rc3 + SuSFS v2.2.0 内核）
+# 选项 [4]: 单独刷入 boot.img 内核 或 小米 18 适配开机第一屏 logo.img
 action_flash_boot_only() {
   ensure_platform_tools || return 1
   echo ""
-  info "该模式仅刷入 boot.img（保留全部系统与数据），适用于单独升级 BakaSU 内核。"
-  local boot_path=""
-  # 自动优先查找已解压好的 boot.img
-  local auto_boot
-  auto_boot="$(find "$EXT_DIR" "$PWD" -maxdepth 3 -name "boot.img" 2>/dev/null | head -n 1 || true)"
-  if [ -n "$auto_boot" ]; then
-    info "检测到本地 boot.img: $auto_boot"
-    read -r -p "直接使用此文件？[Y/n]: " ans </dev/tty
-    case "$ans" in
-      [nN]*) ;;
-      *) boot_path="$auto_boot" ;;
-    esac
-  fi
-
-  if [ -z "$boot_path" ]; then
-    read -r -p "请拖入或输入 boot.img 文件路径（输入 q 返回）: " boot_path </dev/tty
-    boot_path="$(printf "%s" "$boot_path" | sed "s/^['\"]//; s/['\"]$//; s/\\\\ / /g")"
-    [ "$boot_path" = "q" ] || [ -z "$boot_path" ] && return 0
-  fi
-
-  if [ ! -f "$boot_path" ]; then
-    err "文件不存在: $boot_path"
-    return 1
-  fi
-
-  info "boot.img SHA256: $(calc_sha256 "$boot_path")"
-  read -r -p "确认仅刷入此 boot.img 到当前活动槽位？输入 YES 继续: " confirm </dev/tty
-  [ "$confirm" != "YES" ] && { warn "已取消。"; return 0; }
-
-  ensure_fastboot_ready || return 1
-  verify_k40_and_slot || return 1
-  "$FB_BIN" flash "boot_${CUR_SLOT}" "$boot_path" || return 1
-  "$FB_BIN" reboot || return 1
-  ok "boot.img 刷入完成，手机正在重启！"
+  echo "================ 单独刷入内核 / 开机第一屏（保留全部数据） ================"
+  echo "  [1] 单独刷入 boot.img（4.19.325 ThinLTO + AdrenoBoost + BakaSU v4.2.0-rc3 内核）"
+  echo "  [2] 单独刷入 logo.img（小米 18 官方 1080×2400 适配开机第一屏）"
+  echo "  [0] 返回"
+  read -r -p "请选择 [0-2]: " sub </dev/tty
+  case "$sub" in
+    1)
+      local boot_path=""
+      local auto_boot
+      auto_boot="$(find "$EXT_DIR" "$DL_DIR" "$PWD" -maxdepth 3 -name "boot.img" 2>/dev/null | head -n 1 || true)"
+      if [ -n "$auto_boot" ]; then
+        info "检测到本地 boot.img: $auto_boot"
+        read -r -p "直接使用此文件？[Y/n]: " ans </dev/tty
+        case "$ans" in
+          [nN]*) ;;
+          *) boot_path="$auto_boot" ;;
+        esac
+      fi
+      if [ -z "$boot_path" ]; then
+        read -r -p "拖入本地 boot.img 路径，或直接回车自动从 GitHub 下载最新 boot.img: " boot_path </dev/tty
+        boot_path="$(printf "%s" "$boot_path" | sed "s/^['\"]//; s/['\"]$//; s/\\\\ / /g")"
+        if [ -z "$boot_path" ]; then
+          mkdir -p "$DL_DIR"
+          fetch_latest_tag
+          boot_path="$DL_DIR/boot.img"
+          download_file "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/boot.img" "$boot_path" || return 1
+          if [ "$(calc_sha256 "$boot_path")" != "$BOOT_IMG_SHA" ] && [ "$RELEASE_TAG" = "$FALLBACK_TAG" ]; then
+            err "boot.img SHA256 校验失败！"
+            return 1
+          fi
+        fi
+      fi
+      [ ! -f "$boot_path" ] && { err "文件不存在: $boot_path"; return 1; }
+      info "boot.img SHA256: $(calc_sha256 "$boot_path")"
+      read -r -p "确认仅刷入此 boot.img 到当前活动槽位？输入 YES 继续: " confirm </dev/tty
+      [ "$confirm" != "YES" ] && { warn "已取消。"; return 0; }
+      ensure_fastboot_ready || return 1
+      verify_k40_and_slot || return 1
+      "$FB_BIN" flash "boot_${CUR_SLOT}" "$boot_path" || return 1
+      "$FB_BIN" reboot || return 1
+      ok "boot.img 刷入完成，手机正在重启！"
+      ;;
+    2)
+      local logo_path=""
+      local auto_logo
+      auto_logo="$(find "$EXT_DIR" "$DL_DIR" "$PWD" -maxdepth 3 -name "logo.img" 2>/dev/null | head -n 1 || true)"
+      if [ -n "$auto_logo" ]; then
+        info "检测到本地 logo.img: $auto_logo"
+        read -r -p "直接使用此文件？[Y/n]: " ans </dev/tty
+        case "$ans" in
+          [nN]*) ;;
+          *) logo_path="$auto_logo" ;;
+        esac
+      fi
+      if [ -z "$logo_path" ]; then
+        mkdir -p "$DL_DIR"
+        fetch_latest_tag
+        logo_path="$DL_DIR/logo.img"
+        download_file "https://github.com/${REPO}/releases/download/${RELEASE_TAG}/logo.img" "$logo_path" || return 1
+        if [ "$(calc_sha256 "$logo_path")" != "$LOGO_IMG_SHA" ] && [ "$RELEASE_TAG" = "$FALLBACK_TAG" ]; then
+          err "logo.img SHA256 校验失败！"
+          return 1
+        fi
+      fi
+      info "logo.img SHA256: $(calc_sha256 "$logo_path")"
+      read -r -p "确认刷入小米 18 适配开机第一屏 logo.img？输入 YES 继续: " confirm </dev/tty
+      [ "$confirm" != "YES" ] && { warn "已取消。"; return 0; }
+      ensure_fastboot_ready || return 1
+      verify_k40_and_slot || return 1
+      ensure_bootloader_mode || return 1
+      "$FB_BIN" flash logo "$logo_path" || return 1
+      "$FB_BIN" reboot || return 1
+      ok "小米 18 开机第一屏 logo.img 刷入完成，手机正在重启！"
+      ;;
+    *) return 0 ;;
+  esac
 }
 
 # 选项 [5]: 通过 ADB 一键安装 BakaSU v4.2.0-rc3 管理器 APK
@@ -934,7 +1014,7 @@ cmd package compile -m speed -f com.miui.personalassistant 2>&1 || true
       fi
       ok "TelemetryCleaner v1.7 APK 校验通过！"
       "$ADB_BIN" install -r "$tc_path" || return 1
-      ok "TelemetryCleaner v1.7 安装完成！（注：Build 8 系统分区已原生移除全部 9 个小米/运营商遥测与广告组件）"
+      ok "TelemetryCleaner v1.7 安装完成！（注：Build 4 系统分区已原生移除全部小米/运营商遥测与广告组件）"
       ;;
     *) return 0 ;;
   esac
@@ -950,15 +1030,15 @@ fi
 while true; do
   echo ""
   printf "%s======================================================================%s\n" "$C_BLU" "$C_RST"
-  printf "  %sRedmi K40 (alioth) 澎湃 OS 4 (OS4.0.8.0 Build 8) 自动命令行刷机工具%s\n" "$C_CYN" "$C_RST"
-  echo "  内核: BakaSU v4.2.0-rc3 + SuSFS v2.2.0 | 免模块满血 | 原生去遥测去广告"
+  printf "  %sRedmi K40 (alioth) 澎湃 OS 4 · 小米 18 (OS4.0.6.0 Build 4) 刷机工具%s\n" "$C_CYN" "$C_RST"
+  echo "  全功能适配 | 小米18首屏/动画 | 硬件DC调光 | 原生48缓存控流 | 免模块满血"
   echo "  工作目录: $WORK_DIR"
   echo "  下载源  : ${MIRROR_PREFIX:-GitHub 官方直连}"
   printf "%s======================================================================%s\n" "$C_BLU" "$C_RST"
   echo "  [1] 全自动下载 + 校验 + 全新刷入（双清，首次从澎湃1/MIUI刷入推荐）"
   echo "  [2] 全自动下载 + 校验 + 保留数据升级（仅限同系 HyperOS 4 覆盖升级）"
   echo "  [3] 使用本地已下载的刷机包 / 分卷刷入（自动合并、校验、解压）"
-  echo "  [4] 仅刷入 boot.img 内核（单独更新 BakaSU v4.2.0-rc3 内核）"
+  echo "  [4] 单独刷入 boot.img 内核 或 小米 18 适配开机第一屏 logo.img"
   echo "  [5] 开机后一键通过 ADB 安装 BakaSU v4.2.0-rc3 管理器 APK"
   echo "  [6] 设备连接检测与刷前体检（机型 / BL锁 / 槽位 / 电量）"
   echo "  [7] 快捷重启工具（Fastboot / FastbootD / Recovery / 系统）"
