@@ -1,5 +1,5 @@
 ﻿# ==============================================================================
-# Redmi K40 (alioth) HyperOS 4 · 小米 18 (OS4.0.6.0 Build 4) 自动命令行刷机工具 (Windows)
+# Redmi K40 (alioth) HyperOS 4 · 小米 18 (OS4.0.6.0 Build 5 · ACK 6.18.39) 自动命令行刷机工具 (Windows)
 # 仓库: https://github.com/anyi11/RedmiK40-HyperOS4-Release
 # 支持: Windows 10 / 11 (PowerShell 5.1 & PowerShell 7+)
 # 开源纯文本脚本，无混淆二进制，全程 SHA256 校验与防变砖保护
@@ -17,12 +17,13 @@ try {
 } catch {}
 
 $script:Repo           = "anyi11/RedmiK40-HyperOS4-Release"
-$script:FallbackTag    = "OS4.0.6.0-Xiaomi18-Build4"
+$script:FallbackTag    = "OS4.0.6.0-Xiaomi18-Build5-ACK618"
 $script:FallbackApk    = "BakaSU_v4.2.0-rc3.APK"
 $script:FallbackApkSha = "c0691ae20e32fc8e33b0f00fd3258d3e77cb4e8260bf2678dad54a26d564de24"
 $script:TcApk          = "TelemetryCleaner-v1.7.apk"
 $script:TcApkSha       = "04eefc57c6c13f1d6bcbe93d3d0b7ab0131dab7cdede052682cdc02448e3c287"
-$script:BootImgSha     = "d0db78e85a4479a6bb98ac3d4c1bdb10e26342d3885a62059fb19a8fbd4bd70f"
+$script:Boot618Sha     = "aa39b5ad47f964b280757f0305e5d02b4b2e56a58a9f69f4596ab697ec020611"
+$script:Boot419Sha     = "d0db78e85a4479a6bb98ac3d4c1bdb10e26342d3885a62059fb19a8fbd4bd70f"
 $script:LogoImgSha     = "1fb4ea90e1f156ae9fd259a1f7838b20527cdb8b37446d424d53109b9780f72a"
 $script:ReleaseTag     = $script:FallbackTag
 $script:MirrorPrefix   = ""
@@ -307,7 +308,7 @@ function Extract-LargeZip([string]$ZipPath, [string]$DestDir) {
     }
     New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
 
-    Write-Info "正在解压刷机包（约 5 GB，需要 20~60 秒）..."
+    Write-Info "正在解压刷机包（约 8 GB，需要 20~60 秒）..."
     $sevenZ = Get-Command "7z.exe" -ErrorAction SilentlyContinue
     if (-not $sevenZ -and (Test-Path "C:\Program Files\7-Zip\7z.exe")) {
         $sevenZ = Get-Item "C:\Program Files\7-Zip\7z.exe"
@@ -337,14 +338,21 @@ function Verify-ImagesDir([string]$ImgDir) {
         }
     }
     $imgCount = 9
-    if (Test-Path (Join-Path $ImgDir "logo.img")) {
-        $imgCount = 10
-        Write-Info "已检测到小米 18 适配开机第一屏镜像: logo.img"
+    if (Test-Path (Join-Path $ImgDir "logo.img")) { $imgCount++ }
+    if (Test-Path (Join-Path $ImgDir "vendor.img")) { $imgCount++ }
+    if (Test-Path (Join-Path $ImgDir "odm.img")) { $imgCount++ }
+    if (Test-Path (Join-Path $ImgDir "boot_4.19_fallback.img")) { $imgCount++ }
+
+    if ((Test-Path (Join-Path $ImgDir "vendor.img")) -and (Test-Path (Join-Path $ImgDir "odm.img"))) {
+        Write-Info "检测到 12 分区全独立直刷包（含脱敏 EROFS vendor/odm，支持官方澎湃1/MIUI/类原生一键直刷）"
+    }
+    if (Test-Path (Join-Path $ImgDir "boot_4.19_fallback.img")) {
+        Write-Info "已检测到内置 4.19.325 回退内核: boot_4.19_fallback.img"
     }
 
     $sumsFile = Join-Path $ImgDir "SHA256SUMS.txt"
     if (Test-Path $sumsFile) {
-        Write-Info "正在校验 $imgCount 个分区镜像 SHA256（防坏包变砖，约 15 秒）..."
+        Write-Info "正在校验 $imgCount 个镜像文件 SHA256（防坏包变砖，约 15~25 秒）..."
         foreach ($line in (Get-Content $sumsFile)) {
             if ($line -match '^([0-9a-fA-F]{64})\s+(.+)$') {
                 $exp = $matches[1].ToLowerInvariant()
@@ -358,7 +366,7 @@ function Verify-ImagesDir([string]$ImgDir) {
                 Write-Host "    [OK] $rel" -ForegroundColor DarkGreen
             }
         }
-        Write-Ok "全部 $imgCount 个分区镜像 SHA256 校验 100% 通过！"
+        Write-Ok "全部 $imgCount 个镜像 SHA256 校验 100% 通过！"
     } else {
         Write-Warn "未找到 $sumsFile，跳过哈希校验（已确认 $imgCount 个镜像均存在）。"
     }
@@ -486,13 +494,35 @@ function Invoke-FbChecked([string[]]$FbArgs) {
 }
 
 function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
-    $modeTxt = if ($Wipe) { "全新刷入（清除全部用户数据）" } else { "保留数据升级（不清除 /data）" }
-    $hasLogo = Test-Path (Join-Path $ImgDir "logo.img")
+    $modeTxt = if ($Wipe) { "全新刷入（清除全部用户数据，支持官方澎湃1/MIUI/类原生直刷）" } else { "保留数据升级（不清除 /data）" }
+    $hasLogo      = Test-Path (Join-Path $ImgDir "logo.img")
+    $hasVendorOdm = (Test-Path (Join-Path $ImgDir "vendor.img")) -and (Test-Path (Join-Path $ImgDir "odm.img"))
+    $hasFb419     = Test-Path (Join-Path $ImgDir "boot_4.19_fallback.img")
+
+    $finalBoot   = Join-Path $ImgDir "boot.img"
+    $kernelLabel = "ACK 6.18.39 RC36 主线内核（默认推荐）"
+    if ($hasFb419) {
+        Write-Host ""
+        Write-Host "请选择本次刷入的最终系统内核："
+        Write-Host "  [1] ACK 6.18.39 RC36 主线内核（推荐：120Hz 满帧流畅 / 红外 / 息屏双击亮屏 / BakaSU）"
+        Write-Host "  [2] 4.19.325 稳定回退内核（保留原厂超声波距离传感器与息屏语音唤醒 / BakaSU + SuSFS）"
+        $kchoice = (Read-Host "请输入选项 [1/2，默认 1]").Trim()
+        if ($kchoice -eq "2") {
+            $finalBoot   = Join-Path $ImgDir "boot_4.19_fallback.img"
+            $kernelLabel = "4.19.325 稳定回退内核"
+        }
+    }
+
     Write-Host ""
     Write-Host "============================================================"
     Write-Host "  即将执行: $modeTxt" -ForegroundColor Yellow
     Write-Host "  镜像目录: $ImgDir"
-    Write-Host "  保护策略: 严格保留原厂 vendor / odm / 基带分区"
+    Write-Host "  目标内核: $kernelLabel"
+    if ($hasVendorOdm) {
+        Write-Host "  分区模式: 12 分区全独立直刷（含脱敏只读 vendor/odm，严格不触碰基带/persist/串号）"
+    } else {
+        Write-Host "  分区模式: 10 分区包（保留原机 vendor / odm）"
+    }
     if ($hasLogo) { Write-Host "  开机首屏: 同步刷入小米 18 适配 1080×2400 logo.img" }
     Write-Host "============================================================"
     if ($Wipe) {
@@ -507,16 +537,18 @@ function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
         return
     }
 
-    if (-not (Ensure-FastbootReady)) { return }
-    if (-not (Verify-K40AndSlot))    { return }
-    if ($hasLogo -and (-not (Ensure-BootloaderMode))) { return }
+    if (-not (Ensure-FastbootReady))  { return }
+    if (-not (Verify-K40AndSlot))     { return }
+    if (-not (Ensure-BootloaderMode)) { return }
 
     $s = $script:CurSlot
     $o = $script:OtherSlot
+    # 使用 4.19 引导进入 FastbootD（100% 规避 6.18 内核下 FastbootD USB 兼容性问题）
+    $fbdBoot = if ($hasFb419) { Join-Path $ImgDir "boot_4.19_fallback.img" } else { $finalBoot }
 
     Write-Host ""
-    Write-Info "[1/4] 刷入引导、校验与开机第一屏分区至槽位 _$s ..."
-    Invoke-FbChecked @("flash", "boot_$s",        (Join-Path $ImgDir "boot.img"))
+    Write-Info "[1/4] 刷入引导、校验与小米 18 开机第一屏至槽位 _$s ..."
+    Invoke-FbChecked @("flash", "boot_$s",        $fbdBoot)
     Invoke-FbChecked @("flash", "vendor_boot_$s", (Join-Path $ImgDir "vendor_boot.img"))
     Invoke-FbChecked @("flash", "dtbo_$s",        (Join-Path $ImgDir "dtbo.img"))
     Invoke-FbChecked @("--disable-verity", "--disable-verification", "flash", "vbmeta_$s",        (Join-Path $ImgDir "vbmeta.img"))
@@ -525,17 +557,16 @@ function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
         Invoke-FbChecked @("flash", "logo", (Join-Path $ImgDir "logo.img"))
     }
 
-    if ($script:CurUserspace -ne "yes") {
-        Write-Host ""
-        Write-Info "[2/4] 自动重启进入 FastbootD 模式，请勿拔线（最多等待 45 秒）..."
-        Invoke-FbChecked @("reboot", "fastboot")
-        for ($i = 0; $i -lt 22; $i++) {
-            Start-Sleep -Seconds 2
-            $us = Get-FastbootVar "is-userspace"
-            if ($us -eq "yes") {
-                $script:CurUserspace = "yes"
-                break
-            }
+    Write-Host ""
+    Write-Info "[2/4] 自动重启进入 FastbootD 模式，请勿拔线（最多等待 45 秒）..."
+    Invoke-FbChecked @("reboot", "fastboot")
+    $script:CurUserspace = "no"
+    for ($i = 0; $i -lt 22; $i++) {
+        Start-Sleep -Seconds 2
+        $us = Get-FastbootVar "is-userspace"
+        if ($us -eq "yes") {
+            $script:CurUserspace = "yes"
+            break
         }
     }
 
@@ -546,8 +577,12 @@ function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
     Write-Ok "已进入 FastbootD！"
 
     Write-Host ""
-    Write-Info "[3/4] 整理 super 动态分区（严格保留原厂 vendor_$s / odm_$s）并刷入动态系统..."
-    foreach ($p in @("system","system_ext","product","mi_ext","vendor","odm")) {
+    if ($hasVendorOdm) {
+        Write-Info "[3/4] 整理 super 动态分区并刷入全部 6 个动态分区（含 vendor/odm，兼容官方澎湃1/MIUI/类原生）..."
+    } else {
+        Write-Info "[3/4] 整理 super 动态分区（保留原机 vendor_$s / odm_$s）并刷入动态系统..."
+    }
+    foreach ($p in @("system","system_ext","product","mi_ext","vendor","odm","vendor_dlkm","odm_dlkm","system_dlkm")) {
         & $script:FbBin delete-logical-partition "${p}_${o}-cow" 2>$null | Out-Null
         & $script:FbBin delete-logical-partition "${p}_${s}-cow" 2>$null | Out-Null
         & $script:FbBin resize-logical-partition "${p}_${o}" 0   2>$null | Out-Null
@@ -555,12 +590,23 @@ function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
     foreach ($p in @("system","system_ext","product","mi_ext")) {
         & $script:FbBin resize-logical-partition "${p}_${s}" 0   2>$null | Out-Null
     }
+    if ($hasVendorOdm) {
+        foreach ($p in @("vendor","odm")) {
+            & $script:FbBin resize-logical-partition "${p}_${s}" 0 2>$null | Out-Null
+        }
+        & $script:FbBin create-logical-partition "vendor_$s" 0 2>$null | Out-Null
+        & $script:FbBin create-logical-partition "odm_$s"    0 2>$null | Out-Null
+    }
     & $script:FbBin create-logical-partition "mi_ext_$s" 0 2>$null | Out-Null
 
     Invoke-FbChecked @("flash", "system_$s",     (Join-Path $ImgDir "system.img"))
     Invoke-FbChecked @("flash", "system_ext_$s", (Join-Path $ImgDir "system_ext.img"))
     Invoke-FbChecked @("flash", "product_$s",    (Join-Path $ImgDir "product.img"))
     Invoke-FbChecked @("flash", "mi_ext_$s",     (Join-Path $ImgDir "mi_ext.img"))
+    if ($hasVendorOdm) {
+        Invoke-FbChecked @("flash", "vendor_$s", (Join-Path $ImgDir "vendor.img"))
+        Invoke-FbChecked @("flash", "odm_$s",    (Join-Path $ImgDir "odm.img"))
+    }
 
     Write-Host ""
     if ($Wipe) {
@@ -570,6 +616,14 @@ function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
         Write-Info "[4/4] 跳过数据清除（保留数据模式）..."
     }
 
+    if ($finalBoot -ne $fbdBoot) {
+        Write-Info "正在切回 Bootloader 模式以写入最终内核（$kernelLabel）..."
+        if (-not (Ensure-BootloaderMode)) { return }
+        Invoke-FbChecked @("flash", "boot_$s", $finalBoot)
+    } else {
+        Write-Info "最终内核已就绪（$kernelLabel）..."
+    }
+
     & $script:FbBin "--set-active=$s" 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { & $script:FbBin set_active $s 2>$null | Out-Null }
     Invoke-FbChecked @("reboot")
@@ -577,9 +631,10 @@ function Flash-FullRom([string]$ImgDir, [bool]$Wipe) {
     Write-Host ""
     Write-Ok "============================================================"
     Write-Ok "  刷入全部完成！手机正在重启进入小米 18 澎湃 OS 4 ($($script:ReleaseTag))"
+    Write-Ok "  当前内核: $kernelLabel"
     Write-Ok "  首次双清开机约需 1~3 分钟，覆盖升级约需 30~40 秒，请耐心等待。"
-    Write-Ok "  开机后如需 Root，可在主菜单选 [5] 一键安装 BakaSU APK。"
-    Write-Ok "  开机后如需原生 AOSP 安装器 + 深度关闭广告 + 负一屏极速编译，可选 [9]。"
+    Write-Ok "  随时可在主菜单 [4] 零数据损失一键在 6.18.39 与 4.19.325 内核间切换。"
+    Write-Ok "  开机后如需 Root 可选 [5] 安装 BakaSU；需原生安装器/去广告可选 [9]。"
     Write-Ok "============================================================"
 }
 
@@ -611,50 +666,60 @@ function Action-FlashLocal {
     elseif ($m -eq "2") { Flash-FullRom $script:RomImgDir $false }
 }
 
+function Flash-SingleBootAsset([string]$AssetName, [string]$ExpectedSha, [string]$Desc) {
+    $bootPath = ""
+    $bootRoots = @($script:ExtDir, $script:DlDir, $script:BaseDir) | Where-Object { $_ -and (Test-Path $_) }
+    $autoBoot = if ($bootRoots) { Get-ChildItem -Path $bootRoots -Filter $AssetName -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
+    if ($autoBoot) {
+        Write-Info "检测到本地 ${AssetName}: $($autoBoot.FullName)"
+        if ($ExpectedSha -and ((Get-FileSha256Lower $autoBoot.FullName) -eq $ExpectedSha)) {
+            Write-Ok "本地 ${AssetName} SHA256 校验通过！"
+            $bootPath = $autoBoot.FullName
+        } else {
+            $ans = Read-Host "直接使用此本地文件？[Y/n]"
+            if ($ans -notmatch '^[nN]') { $bootPath = $autoBoot.FullName }
+        }
+    }
+    if (-not $bootPath) {
+        New-Item -ItemType Directory -Path $script:DlDir -Force | Out-Null
+        Fetch-LatestTag
+        $bootPath = Join-Path $script:DlDir $AssetName
+        Download-File "https://github.com/$($script:Repo)/releases/download/$($script:ReleaseTag)/$AssetName" $bootPath
+        if ($ExpectedSha -and ($script:ReleaseTag -eq $script:FallbackTag)) {
+            if ((Get-FileSha256Lower $bootPath) -ne $ExpectedSha) {
+                Write-Err "${AssetName} SHA256 校验失败！"
+                return
+            }
+            Write-Ok "${AssetName} SHA256 校验通过！"
+        }
+    }
+    Write-Info "${AssetName} SHA256: $(Get-FileSha256Lower $bootPath)"
+    $confirm = Read-Host "确认无损刷入 $Desc 到当前活动槽位？输入 YES 继续"
+    if ($confirm -cne "YES") { Write-Warn "已取消。"; return }
+
+    if (-not (Ensure-FastbootReady))  { return }
+    if (-not (Verify-K40AndSlot))     { return }
+    if (-not (Ensure-BootloaderMode)) { return }
+    Invoke-FbChecked @("flash", "boot_$($script:CurSlot)", $bootPath)
+    Invoke-FbChecked @("reboot")
+    Write-Ok "$Desc 刷入完成，手机正在重启！"
+}
+
 function Action-FlashBootOnly {
     if (-not (Ensure-PlatformTools)) { return }
     Write-Host ""
-    Write-Host "================ 单独刷入内核 / 开机第一屏（保留全部数据） ================"
-    Write-Host "  [1] 单独刷入 boot.img（4.19.325 ThinLTO + AdrenoBoost + BakaSU v4.2.0-rc3 内核）"
-    Write-Host "  [2] 单独刷入 logo.img（小米 18 官方 1080×2400 适配开机第一屏）"
+    Write-Host "=========== 独立内核升级 / 一键回退 4.19 / 开机第一屏（零数据损失） ==========="
+    Write-Host "  [1] 升级/刷入 ACK 6.18.39 RC36 主线内核（boot.img，120Hz 满帧 + 红外 + 双击亮屏）"
+    Write-Host "  [2] 一键回退 4.19.325 稳定内核（boot_4.19_fallback.img，恢复超声波距离与息屏语音唤醒）"
+    Write-Host "  [3] 单独刷入小米 18 官方 1080×2400 适配开机第一屏（logo.img）"
+    Write-Host "  [4] 刷入本地自定义 boot.img 文件"
     Write-Host "  [0] 返回"
-    $sub = (Read-Host "请选择 [0-2]").Trim()
+    $sub = (Read-Host "请选择 [0-4]").Trim()
     if ($sub -eq "1") {
-        $bootPath = ""
-        $bootRoots = @($script:ExtDir, $script:DlDir, $script:BaseDir) | Where-Object { $_ -and (Test-Path $_) }
-        $autoBoot = if ($bootRoots) { Get-ChildItem -Path $bootRoots -Filter "boot.img" -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
-        if ($autoBoot) {
-            Write-Info "检测到本地 boot.img: $($autoBoot.FullName)"
-            $ans = Read-Host "直接使用此文件？[Y/n]"
-            if ($ans -notmatch '^[nN]') { $bootPath = $autoBoot.FullName }
-        }
-        if (-not $bootPath) {
-            $bootPath = (Read-Host "拖入本地 boot.img 路径，或直接回车自动从 GitHub 下载最新 boot.img").Trim().Trim('"').Trim("'")
-            if (-not $bootPath) {
-                New-Item -ItemType Directory -Path $script:DlDir -Force | Out-Null
-                Fetch-LatestTag
-                $bootPath = Join-Path $script:DlDir "boot.img"
-                Download-File "https://github.com/$($script:Repo)/releases/download/$($script:ReleaseTag)/boot.img" $bootPath
-                if ($script:ReleaseTag -eq $script:FallbackTag -and (Get-FileSha256Lower $bootPath) -ne $script:BootImgSha) {
-                    Write-Err "boot.img SHA256 校验失败！"
-                    return
-                }
-            }
-        }
-        if (-not (Test-Path $bootPath)) {
-            Write-Err "文件不存在: $bootPath"
-            return
-        }
-        Write-Info "boot.img SHA256: $(Get-FileSha256Lower $bootPath)"
-        $confirm = Read-Host "确认仅刷入此 boot.img 到当前活动槽位？输入 YES 继续"
-        if ($confirm -cne "YES") { Write-Warn "已取消。"; return }
-
-        if (-not (Ensure-FastbootReady)) { return }
-        if (-not (Verify-K40AndSlot))    { return }
-        Invoke-FbChecked @("flash", "boot_$($script:CurSlot)", $bootPath)
-        Invoke-FbChecked @("reboot")
-        Write-Ok "boot.img 刷入完成，手机正在重启！"
+        Flash-SingleBootAsset "boot.img" $script:Boot618Sha "ACK 6.18.39 RC36 主线内核"
     } elseif ($sub -eq "2") {
+        Flash-SingleBootAsset "boot_4.19_fallback.img" $script:Boot419Sha "4.19.325 稳定回退内核"
+    } elseif ($sub -eq "3") {
         $logoPath = ""
         $logoRoots = @($script:ExtDir, $script:DlDir, $script:BaseDir) | Where-Object { $_ -and (Test-Path $_) }
         $autoLogo = if ($logoRoots) { Get-ChildItem -Path $logoRoots -Filter "logo.img" -Recurse -Depth 3 -ErrorAction SilentlyContinue | Select-Object -First 1 } else { $null }
@@ -683,6 +748,19 @@ function Action-FlashBootOnly {
         Invoke-FbChecked @("flash", "logo", $logoPath)
         Invoke-FbChecked @("reboot")
         Write-Ok "小米 18 开机第一屏 logo.img 刷入完成，手机正在重启！"
+    } elseif ($sub -eq "4") {
+        $customBoot = (Read-Host "请拖入本地 boot.img 文件路径（留空取消）").Trim().Trim('"').Trim("'")
+        if (-not $customBoot) { return }
+        if (-not (Test-Path $customBoot)) { Write-Err "文件不存在: $customBoot"; return }
+        Write-Info "SHA256: $(Get-FileSha256Lower $customBoot)"
+        $confirm = Read-Host "确认刷入此内核到当前活动槽位？输入 YES 继续"
+        if ($confirm -cne "YES") { Write-Warn "已取消。"; return }
+        if (-not (Ensure-FastbootReady))  { return }
+        if (-not (Verify-K40AndSlot))     { return }
+        if (-not (Ensure-BootloaderMode)) { return }
+        Invoke-FbChecked @("flash", "boot_$($script:CurSlot)", $customBoot)
+        Invoke-FbChecked @("reboot")
+        Write-Ok "自定义 boot.img 刷入完成，手机正在重启！"
     }
 }
 
@@ -963,7 +1041,7 @@ function Action-PostFlashTweak {
             Write-Ok "TelemetryCleaner v1.7 APK 校验通过！"
             & $script:AdbBin install -r $tcPath
             if ($LASTEXITCODE -ne 0) { Write-Err "ADB 安装失败，请检查手机屏幕提示。"; return }
-            Write-Ok "TelemetryCleaner v1.7 安装完成！（注：Build 4 系统分区已原生移除全部小米/运营商遥测与广告组件）"
+            Write-Ok "TelemetryCleaner v1.7 安装完成！（注：Build 5 系统分区已原生移除全部小米/运营商遥测与广告组件）"
         }
         default { return }
     }
@@ -973,16 +1051,16 @@ function Action-PostFlashTweak {
 while ($true) {
     Write-Host ""
     Write-Host "======================================================================" -ForegroundColor Blue
-    Write-Host "  Redmi K40 (alioth) 澎湃 OS 4 · 小米 18 (OS4.0.6.0 Build 4) 刷机工具" -ForegroundColor Cyan
-    Write-Host "  全功能适配 | 小米18首屏/动画 | 硬件DC调光 | 原生48缓存控流 | 免模块满血"
+    Write-Host "  Redmi K40 (alioth) 澎湃 OS 4 · 小米 18 (Build 5 · ACK 6.18.39) 刷机工具" -ForegroundColor Cyan
+    Write-Host "  12分区直刷(兼容OS1/MIUI/类原生) | 6.18主线+4.19回退双内核 | 红外/双击亮屏/120Hz"
     Write-Host "  工作目录: $($script:WorkDir)"
     $srcTxt = if ($script:MirrorPrefix) { $script:MirrorPrefix } else { "GitHub 官方直连" }
     Write-Host "  下载源  : $srcTxt"
     Write-Host "======================================================================" -ForegroundColor Blue
-    Write-Host "  [1] 全自动下载 + 校验 + 全新刷入（双清，首次从澎湃1/MIUI刷入推荐）"
-    Write-Host "  [2] 全自动下载 + 校验 + 保留数据升级（仅限同系 HyperOS 4 覆盖升级）"
+    Write-Host "  [1] 全自动下载 + 校验 + 12分区全新直刷（双清，官方澎湃1/MIUI/类原生一步到位）"
+    Write-Host "  [2] 全自动下载 + 校验 + 12分区保留数据升级（仅限同系 HyperOS 4 无损升级）"
     Write-Host "  [3] 使用本地已下载的刷机包 / 分卷刷入（自动合并、校验、解压）"
-    Write-Host "  [4] 单独刷入 boot.img 内核 或 小米 18 适配开机第一屏 logo.img"
+    Write-Host "  [4] 单独升级 6.18.39 内核 / 一键回退 4.19.325 内核 / 刷入小米18开机首屏"
     Write-Host "  [5] 开机后一键通过 ADB 安装 BakaSU v4.2.0-rc3 管理器 APK"
     Write-Host "  [6] 设备连接检测与刷前体检（机型 / BL锁 / 槽位 / 电量）"
     Write-Host "  [7] 快捷重启工具（Fastboot / FastbootD / Recovery / 系统）"
